@@ -1,0 +1,80 @@
+import {evaluate,validateFormula} from './expression.js';
+
+export function createDynamicUi(api){
+  const {state,shell,esc,fmt,toast,selectHtml,render,queuePut,syncQueue,currentSession,select,insert,update}=api;
+  const $=s=>document.querySelector(s);
+  const contexts={front_id:['Frente','fronts'],shift_id:['Turno','shifts'],harvester_id:['Colhedora','harvesters']};
+  const blank=()=>({operation_key:crypto.randomUUID(),version:1,module:'Qualidade',name:'',status:'draft',context_fields:[],input_fields:[],calculated_fields:[]});
+  const current=()=>state.activeTemplate;
+  const published=()=>{const byKey=new Map();for(const t of state.templates.filter(x=>x.status==='published')){const previous=byKey.get(t.operation_key);if(!previous||t.version>previous.version)byKey.set(t.operation_key,t)}return [...byKey.values()].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'))};
+  const code=label=>label.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');
+  async function reload(){state.templates=await select('operation_templates','select=*&order=name,version.desc')}
+
+  function renderPicker(){
+    shell('Escolha a operação','PASSO 02 DE 03',`<div class="narrow"><button class="back" id="back">← Voltar</button><section class="card"><div class="section-num">QUALIDADE</div><h2>O que será monitorado?</h2><div class="operation-list"><button class="operation-option" data-safra><b>Perdas na Colheita – Safra</b><span>Formulário atual · 3 resultados</span></button>${published().map(t=>`<button class="operation-option" data-template="${t.id}"><b>${esc(t.name)}</b><span>Versão ${t.version} · ${t.input_fields.length} campos</span></button>`).join('')}</div></section></div>`);
+    $('#back').onclick=()=>{state.view='home';render()};
+    $('[data-safra]').onclick=()=>{state.view='setup';render()};
+    document.querySelectorAll('[data-template]').forEach(b=>b.onclick=()=>{state.activeTemplate=state.templates.find(t=>t.id===b.dataset.template);state.dynamicValues={};state.dynamicResults=null;state.dynamicPoint=1;state.view='dynSetup';render()});
+  }
+
+  function addAdminButton(){
+    const target=$('#catalog-form')?.closest('.card');if(!target)return;
+    target.insertAdjacentHTML('beforebegin',`<section class="card builder-entry"><div><div class="section-num">FORMULÁRIOS</div><h2>Operações configuráveis</h2><p class="muted">Crie campos, cálculos e publique sem alterar o código.</p></div><button class="primary" id="open-builder">Gerenciar operações →</button></section>`);
+    $('#open-builder').onclick=()=>{state.view='builder';state.draft=null;render()};
+  }
+
+  function renderBuilder(){
+    if(state.profile?.role!=='admin'){state.view='home';return render()}
+    if(!state.draft)return renderBuilderList();
+    renderBuilderEditor();
+  }
+  function renderBuilderList(){
+    shell('Operações e formulários','ADMIN / METODOLOGIAS',`<div class="narrow"><button class="back" id="back">← Painel admin</button><section class="card"><div class="section-num">CRIAR</div><h2>Nova operação</h2><p class="muted">Defina os campos e cálculos; publique quando estiver pronta.</p><button class="primary" id="new">Criar operação →</button></section><section class="card"><div class="section-num">EXISTENTES</div><h2>Formulários</h2>${state.templates.length?state.templates.map(t=>`<div class="template-row"><div><b>${esc(t.name)}</b><small>v${t.version} · ${t.status==='published'?'Publicada':'Rascunho'}</small></div><button class="secondary" data-open="${t.id}">${t.status==='published'?'Nova versão':'Editar'}</button></div>`).join(''):'<p class="muted">Nenhuma operação configurável ainda.</p>'}</section></div>`);
+    $('#back').onclick=()=>{state.view='admin';render()};
+    $('#new').onclick=()=>{state.draft=blank();render()};
+    document.querySelectorAll('[data-open]').forEach(b=>b.onclick=async()=>{const t=state.templates.find(x=>x.id===b.dataset.open);if(t.status==='published'){const newer=state.templates.filter(x=>x.operation_key===t.operation_key);const version=Math.max(...newer.map(x=>x.version))+1;state.draft={...structuredClone(t),id:undefined,version,status:'draft'};toast('Nova versão em rascunho. A versão publicada continua disponível.')}else state.draft=structuredClone(t);render()});
+  }
+  function fieldRows(d){return d.input_fields.map((f,i)=>`<div class="builder-row"><div><b>${esc(f.label)}</b><small>${esc(f.key)} · ${f.type==='number'?'Número':f.type==='choice'?'Escolha':'Texto'}${f.required?' · obrigatório':''}${f.default_value?' · padrão '+esc(f.default_value):''}</small></div><button class="text-btn danger" data-remove-field="${i}">Remover</button></div>`).join('')}
+  function formulaRows(d){return d.calculated_fields.map((f,i)=>`<div class="builder-row"><div><b>${esc(f.label)}</b><small>${esc(f.key)} = ${esc(f.expression)}${f.visible?' · aparece no campo':''}</small></div><button class="text-btn danger" data-remove-formula="${i}">Remover</button></div>`).join('')}
+  function renderBuilderEditor(){
+    const d=state.draft;
+    shell(d.id?`Editar ${d.name||'operação'}`:'Nova operação','ADMIN / EDITOR DE FORMULÁRIOS',`<div class="builder-layout"><div><button class="back" id="back">← Lista de operações</button><section class="card"><div class="section-num">01 / IDENTIFICAÇÃO</div><h2>Operação</h2><label class="field"><span>Nome da operação</span><input id="op-name" maxlength="120" value="${esc(d.name)}" placeholder="Ex.: Perdas na Colheita – Muda"></label><label class="field"><span>Módulo</span><input id="op-module" maxlength="80" value="${esc(d.module)}"></label><p class="muted">Versão ${d.version}. Os pontos coletados mantêm a versão usada no dia.</p></section><section class="card"><div class="section-num">02 / ANTES DO PONTO</div><h2>Dados de contexto</h2><p class="muted">Marque o que o coletor deve selecionar antes de começar.</p>${Object.entries(contexts).map(([key,[label]])=>`<label class="check-row"><input type="checkbox" data-context="${key}" ${d.context_fields.includes(key)?'checked':''}> ${label}</label>`).join('')}</section><section class="card"><div class="section-num">03 / CAMPOS</div><h2>O que será digitado?</h2><div class="builder-list">${fieldRows(d)||'<p class="muted">Adicione pelo menos um campo.</p>'}</div><form id="add-field" class="builder-add"><label class="field"><span>Nome do campo</span><input name="label" maxlength="100" required placeholder="Ex.: Estilhaço"></label><div class="grid2"><label class="field"><span>Tipo</span><select name="type"><option value="number">Número</option><option value="text">Texto</option><option value="choice">Escolha</option></select></label><label class="field"><span>Valor sugerido</span><input name="default_value" placeholder="Opcional"></label></div><label class="field"><span>Opções (só para Escolha)</span><input name="options" placeholder="Opção 1, Opção 2"></label><label class="check-row"><input name="required" type="checkbox" checked> Obrigatório</label><button class="secondary" type="submit">+ Adicionar campo</button></form></section><section class="card"><div class="section-num">04 / CÁLCULOS</div><h2>Resultados</h2><p class="muted">Use os códigos dos campos em contas com +, −, ×, ÷ e parênteses. Ex.: <code>c1+c2+c3</code>.</p><div class="builder-list">${formulaRows(d)||'<p class="muted">Nenhum cálculo. Você também pode publicar apenas para coleta.</p>'}</div><form id="add-formula" class="builder-add"><label class="field"><span>Nome do resultado</span><input name="label" maxlength="100" required placeholder="Ex.: Total de perdas"></label><label class="field"><span>Fórmula</span><input name="expression" required placeholder="c1+c2+c3"></label><div class="formula-help">${d.input_fields.filter(f=>f.type==='number').map(f=>`<span>${esc(f.key)} = ${esc(f.label)}</span>`).join('')}</div><label class="check-row"><input name="visible" type="checkbox" checked> Mostrar ao coletor</label><button class="secondary" type="submit">+ Adicionar cálculo</button></form></section></div><aside class="builder-side"><section class="card"><div class="section-num">PUBLICAÇÃO</div><h2>Pronto para testar?</h2><p class="muted">Salve o rascunho. Ao publicar, a operação aparecerá na escolha do campo.</p><button class="secondary full" id="save-draft">Salvar rascunho</button><button class="primary full" id="publish" style="margin-top:10px">Publicar operação</button><p class="hint">Depois de publicar, alterações criam uma nova versão.</p></section></aside></div>`);
+    $('#back').onclick=()=>{state.draft=null;render()};
+    $('#op-name').oninput=e=>d.name=e.target.value;$('#op-module').oninput=e=>d.module=e.target.value;
+    document.querySelectorAll('[data-context]').forEach(x=>x.onchange=()=>{d.context_fields=Object.keys(contexts).filter(k=>$(`[data-context="${k}"]`).checked)});
+    $('#add-field').onsubmit=e=>{e.preventDefault();const v=new FormData(e.target),label=String(v.get('label')).trim(),type=v.get('type'),options=String(v.get('options')||'').split(',').map(x=>x.trim()).filter(Boolean);if(type==='choice'&&options.length<2)return toast('Informe pelo menos duas opções para o campo de escolha.');const key=`c${Math.max(0,...d.input_fields.map(x=>Number(x.key.slice(1))||0))+1}`;d.input_fields.push({key,label,type,required:v.has('required'),default_value:String(v.get('default_value')||'').trim(),options});render()};
+    $('#add-formula').onsubmit=e=>{e.preventDefault();const v=new FormData(e.target),expression=String(v.get('expression')).trim();try{validateFormula(expression,[...d.input_fields.filter(x=>x.type==='number'),...d.calculated_fields].map(x=>x.key));const key=`r${Math.max(0,...d.calculated_fields.map(x=>Number(x.key.slice(1))||0))+1}`;d.calculated_fields.push({key,label:String(v.get('label')).trim(),expression,visible:v.has('visible')});render()}catch(err){toast(err.message)}};
+    document.querySelectorAll('[data-remove-field]').forEach(b=>b.onclick=()=>{d.input_fields.splice(Number(b.dataset.removeField),1);render()});
+    document.querySelectorAll('[data-remove-formula]').forEach(b=>b.onclick=()=>{d.calculated_fields.splice(Number(b.dataset.removeFormula),1);render()});
+    $('#save-draft').onclick=()=>persist(false);$('#publish').onclick=()=>persist(true);
+  }
+  async function persist(publish){
+    const d=state.draft;d.name=d.name.trim();d.module=d.module.trim();
+    if(!d.name||!d.module)return toast('Informe o nome e o módulo.');
+    if(!d.input_fields.length)return toast('Adicione pelo menos um campo.');
+    try{const keys=[];for(const f of d.input_fields)if(f.type==='number')keys.push(f.key);for(const f of d.calculated_fields){validateFormula(f.expression,keys);keys.push(f.key)}
+      const payload={operation_key:d.operation_key,version:d.version,module:d.module,name:d.name,status:'draft',context_fields:d.context_fields,input_fields:d.input_fields,calculated_fields:d.calculated_fields};
+      if(d.id)await update('operation_templates',d.id,payload);else{const created=await insert('operation_templates',payload);d.id=created[0].id}
+      if(publish){await update('operation_templates',d.id,{status:'published'});d.status='published'}
+      await reload();state.draft=null;render();toast(publish?'Operação publicada para o campo.':'Rascunho salvo.');
+    }catch(err){toast(err.message)}
+  }
+
+  function renderSetup(){
+    const t=current();if(!t)return renderPicker();
+    const fields=t.context_fields.map(key=>{const [label,table]=contexts[key];return selectHtml(key,label,state[table],state.dynamicContext?.[key]||'')}).join('');
+    shell('Defina a operação','PASSO 02 DE 03',`<div class="narrow"><button class="back" id="back">← Operações</button><section class="card"><div class="section-num">${esc(t.module)} / VERSÃO ${t.version}</div><h2>${esc(t.name)}</h2><form id="dyn-setup">${fields||'<p class="muted">Esta operação não exige dados adicionais antes do ponto.</p>'}<button class="primary full" type="submit">Avançar →</button></form></section></div>`);
+    $('#back').onclick=()=>{state.view='operationPick';render()};
+    $('#dyn-setup').onsubmit=e=>{e.preventDefault();state.dynamicContext=Object.fromEntries(new FormData(e.target));state.view='dynForm';render()};
+  }
+  function inputHtml(f){const value=state.dynamicValues?.[f.key]??f.default_value??'';if(f.type==='choice')return `<label class="field"><span>${esc(f.label)}${f.required?' *':''}</span><select name="${esc(f.key)}" ${f.required?'required':''}><option value="">Selecione</option>${f.options.map(x=>`<option value="${esc(x)}" ${value===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label>`;return `<label class="field"><span>${esc(f.label)}${f.required?' *':''}</span><input name="${esc(f.key)}" type="text" ${f.type==='number'?'inputmode="decimal"':''} value="${esc(value)}" ${f.required?'required':''}></label>`}
+  function resultHtml(){const t=current();if(!state.dynamicResults)return '<p class="muted">Preencha e toque em Calcular.</p>';const shown=t.calculated_fields.filter(f=>f.visible);return shown.length?`<div class="result-grid">${shown.map(f=>`<div><span>${esc(f.label)}</span><strong>${fmt(state.dynamicResults[f.key])}</strong></div>`).join('')}</div>`:'<p class="muted">Cálculos concluídos. Os resultados serão salvos para o BI.</p>'}
+  function renderForm(){
+    const t=current();if(!t)return renderPicker();const farm=state.farms.find(x=>x.id===state.context.farm_id)?.name||'';const field=state.fields.find(x=>x.id===state.context.field_id)?.name||'';
+    shell(t.name,'PASSO 03 DE 03',`<div class="narrow"><button class="back" id="back">← Alterar contexto</button><div class="context"><span>${esc(farm)} · Talhão ${esc(field)}</span><strong>Ponto ${state.dynamicPoint||1}</strong></div><form id="dyn-form"><section class="card"><div class="section-num">MEDIÇÕES</div><h2>Informe os dados do ponto</h2><div class="grid2">${t.input_fields.map(inputHtml).join('')}</div></section><section class="card results"><div class="section-num">RESULTADOS</div><h2>Confira antes de salvar</h2><button class="secondary full" type="button" id="dyn-calc">Calcular</button><div id="dyn-result">${resultHtml()}</div><button class="primary full" id="dyn-save" ${state.dynamicResults?'':'disabled'}>Salvar ponto e continuar →</button></section></form></div>`);
+    $('#back').onclick=()=>{state.view='dynSetup';render()};const form=$('#dyn-form');form.oninput=()=>{state.dynamicResults=null;$('#dyn-result').innerHTML='<p class="muted">Toque em Calcular para atualizar.</p>';$('#dyn-save').disabled=true};
+    $('#dyn-calc').onclick=()=>{if(!form.reportValidity())return;try{const data=new FormData(form),values={};for(const f of t.input_fields){let raw=String(data.get(f.key)??'').trim();if(f.type==='number'&&raw){raw=raw.replace(',','.');if(!/^\d+(\.\d+)?$/.test(raw))throw new Error(`Confira ${f.label}.`);values[f.key]=Number(raw)}else values[f.key]=raw}const results={},scope={...values};for(const f of t.calculated_fields){results[f.key]=evaluate(f.expression,scope);scope[f.key]=results[f.key]}state.dynamicValues=values;state.dynamicResults=results;$('#dyn-result').innerHTML=resultHtml();$('#dyn-save').disabled=false}catch(err){toast(err.message)}};
+    form.onsubmit=async e=>{e.preventDefault();if(!state.dynamicResults)return;const button=$('#dyn-save');button.disabled=true;const row={id:crypto.randomUUID(),collector_id:currentSession().user.id,field_id:state.context.field_id,front_id:state.dynamicContext?.front_id||null,shift_id:state.dynamicContext?.shift_id||null,harvester_id:state.dynamicContext?.harvester_id||null,operation_code:`custom_${t.operation_key}`,operation_template_id:t.id,methodology_version:t.version,point_number:state.dynamicPoint||1,measured_at:new Date().toISOString(),context_values:state.dynamicContext||{},measurements:state.dynamicValues,results:state.dynamicResults};try{await queuePut(row);state.dynamicPoint=(state.dynamicPoint||1)+1;state.dynamicValues={};state.dynamicResults=null;render();toast('Ponto salvo no aparelho.');syncQueue()}catch(err){toast(err.message);button.disabled=false}}
+  }
+  return {renderPicker,addAdminButton,renderBuilder,renderSetup,renderForm};
+}
