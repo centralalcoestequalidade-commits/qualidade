@@ -7,7 +7,7 @@ export function createDynamicUi(api){
   const contexts={front_id:['Frente','fronts'],shift_id:['Turno','shifts'],harvester_id:['Colhedora','harvesters'],implement_id:['Implemento','implements']};
   const blank=()=>({operation_key:crypto.randomUUID(),version:1,module:'Qualidade',name:'',status:'draft',context_fields:[],input_fields:[],calculated_fields:[]});
   const current=()=>state.activeTemplate;
-  const published=()=>{const byKey=new Map();for(const t of state.templates.filter(x=>x.status==='published')){const previous=byKey.get(t.operation_key);if(!previous||t.version>previous.version)byKey.set(t.operation_key,t)}return [...byKey.values()].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'))};
+  const published=()=>{const byOperation=new Map();for(const t of state.templates.filter(x=>x.status==='published')){const key=`${t.operation_key}:${t.name.trim().toLocaleLowerCase('pt-BR')}`;const previous=byOperation.get(key);if(!previous||t.version>previous.version)byOperation.set(key,t)}return [...byOperation.values()].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'))};
   const code=label=>label.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');
   async function reload(){state.templates=await select('operation_templates','select=*&order=name,version.desc')}
 
