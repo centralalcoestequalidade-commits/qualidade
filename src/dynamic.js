@@ -1,7 +1,7 @@
 import {evaluate,validateFormula} from './expression.js';
 
 export function createDynamicUi(api){
-  const {state,shell,esc,fmt,toast,selectHtml,render,queuePut,syncQueue,currentSession,select,insert,update}=api;
+  const {state,shell,esc,fmt,toast,selectHtml,render,queuePut,syncQueue,currentSession,select,insert,upsert,update}=api;
   const fmt2=n=>new Intl.NumberFormat('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n);
   const $=s=>document.querySelector(s);
   const contexts={front_id:['Frente','fronts'],shift_id:['Turno','shifts'],harvester_id:['Colhedora','harvesters'],implement_id:['Implemento','implements']};
@@ -11,11 +11,29 @@ export function createDynamicUi(api){
   const code=label=>label.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');
   async function reload(){state.templates=await select('operation_templates','select=*&order=name,version.desc')}
 
+  const operationKey=t=>t?`${t.operation_key}:${t.name.trim().toLocaleLowerCase('pt-BR')}`:'safra';
+  let orderSaving=false;
+  async function syncOrder(){
+    if(orderSaving||!state.orderDirty||!navigator.onLine||!currentSession())return;
+    orderSaving=true;
+    const uid=currentSession().user.id;
+    while(state.orderDirty&&navigator.onLine){
+      const snapshot=[...state.operationOrder];
+      try{await upsert('operation_preferences',{user_id:uid,order_keys:snapshot,updated_at:new Date().toISOString()},'user_id');if(JSON.stringify(snapshot)===JSON.stringify(state.operationOrder)){state.orderDirty=false;localStorage.removeItem(`cq-operation-order-dirty:${uid}`)}}
+      catch(err){toast(`Ordem salva neste aparelho. Falha ao sincronizar: ${err.message}`);break}
+    }
+    orderSaving=false;
+  }
   function renderPicker(){
-    shell('Escolha a operação','PASSO 02 DE 03',`<div class="narrow"><button class="back" id="back">← Voltar</button><section class="card"><div class="section-num">QUALIDADE</div><h2>O que será monitorado?</h2><div class="operation-list"><button class="operation-option" data-safra><b>Perdas na Colheita – Safra</b><span>Formulário atual · 3 resultados</span></button>${published().map(t=>`<button class="operation-option" data-template="${t.id}"><b>${esc(t.name)}</b><span>Versão ${t.version} · ${t.input_fields.length} campos</span></button>`).join('')}</div></section></div>`);
+    const items=[{key:'safra',name:'Perdas na Colheita – Safra',detail:'Formulário atual · 3 resultados',template:null},...published().map(t=>({key:operationKey(t),name:t.name,detail:`Versão ${t.version} · ${t.input_fields.length} campos`,template:t}))];
+    const positions=new Map((state.operationOrder||[]).map((key,i)=>[key,i]));
+    items.sort((a,b)=>(positions.get(a.key)??Number.MAX_SAFE_INTEGER)-(positions.get(b.key)??Number.MAX_SAFE_INTEGER));
+    shell('Escolha a operação','PASSO 02 DE 03',`<div class="narrow"><button class="back" id="back">← Voltar</button><section class="card"><div class="operation-list-head"><div><div class="section-num">QUALIDADE</div><h2>O que será monitorado?</h2></div><button class="secondary" id="reorder-toggle">${state.reorderOperations?'Concluir':'Organizar'}</button></div><div class="operation-list">${items.map((item,i)=>`<div class="operation-sort-row"><button class="operation-option" ${item.template?`data-template="${item.template.id}"`:'data-safra'}><b>${esc(item.name)}</b><span>${esc(item.detail)}</span></button>${state.reorderOperations?`<div class="operation-move"><button type="button" data-move="${i}" data-direction="-1" aria-label="Mover ${esc(item.name)} para cima" ${i===0?'disabled':''}>↑</button><button type="button" data-move="${i}" data-direction="1" aria-label="Mover ${esc(item.name)} para baixo" ${i===items.length-1?'disabled':''}>↓</button></div>`:''}</div>`).join('')}</div></section></div>`);
     $('#back').onclick=()=>{state.view='home';render()};
+    $('#reorder-toggle').onclick=()=>{state.reorderOperations=!state.reorderOperations;render()};
     $('[data-safra]').onclick=()=>{state.view='setup';render()};
     document.querySelectorAll('[data-template]').forEach(b=>b.onclick=()=>{state.activeTemplate=state.templates.find(t=>t.id===b.dataset.template);state.dynamicValues={};state.dynamicResults=null;state.dynamicPoint=1;state.view='dynSetup';render()});
+    document.querySelectorAll('[data-move]').forEach(b=>b.onclick=()=>{const from=Number(b.dataset.move),to=from+Number(b.dataset.direction);[items[from],items[to]]=[items[to],items[from]];state.operationOrder=items.map(item=>item.key);const uid=currentSession().user.id;localStorage.setItem(`cq-operation-order:${uid}`,JSON.stringify(state.operationOrder));localStorage.setItem(`cq-operation-order-dirty:${uid}`,'1');state.orderDirty=true;render();syncOrder()});
   }
 
   function addAdminButton(){
@@ -113,5 +131,5 @@ export function createDynamicUi(api){
       try{await queuePut(row);localStorage.removeItem(storageKey);state.view='operationPick';render();toast('Avaliação completa salva no aparelho.');syncQueue()}catch(err){button.disabled=false;toast(err.message)}
     };
   }
-  return {renderPicker,addAdminButton,renderBuilder,renderSetup,renderForm};
+  return {renderPicker,addAdminButton,renderBuilder,renderSetup,renderForm,syncOrder};
 }

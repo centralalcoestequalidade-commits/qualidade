@@ -11,4 +11,5 @@ export async function ensureSession(){if(!session)return null;if(session.expires
 export async function select(table,query=''){await ensureSession();return request(`/rest/v1/${table}?${query}`,{headers:{Accept:'application/json'}})}
 export async function selectAll(table,query='select=*'){const out=[];for(let start=0;;start+=1000){await ensureSession();const page=await request(`/rest/v1/${table}?${query}`,{headers:{Accept:'application/json',Range:`${start}-${start+999}`}});out.push(...page);if(page.length<1000)return out}}
 export async function insert(table,row){await ensureSession();return request(`/rest/v1/${table}`,{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(row)})}
+export async function upsert(table,row,conflict){await ensureSession();return request(`/rest/v1/${table}?on_conflict=${encodeURIComponent(conflict)}`,{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=representation'},body:JSON.stringify(row)})}
 export async function update(table,id,row){await ensureSession();return request(`/rest/v1/${table}?id=eq.${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify(row)})}
