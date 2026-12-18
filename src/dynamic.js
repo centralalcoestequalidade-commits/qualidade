@@ -9,6 +9,7 @@ export function createDynamicUi(api){
   const current=()=>state.activeTemplate;
   const published=()=>{const byOperation=new Map();for(const t of state.templates.filter(x=>x.status!=='draft')){const key=`${t.operation_key}:${t.name.trim().toLocaleLowerCase('pt-BR')}`;const previous=byOperation.get(key);if(!previous||t.version>previous.version)byOperation.set(key,t)}return [...byOperation.values()].filter(t=>t.status==='published').sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'))};
   const code=label=>label.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');
+  const groupNeedsFront=()=>published().some(t=>t.group_name?.trim().toLocaleLowerCase('pt-BR')===state.groupName?.toLocaleLowerCase('pt-BR')&&t.context_fields.includes('front_id'));
   async function reload(){state.templates=await select('operation_templates','select=*&order=name,version.desc')}
 
   const operationKey=t=>t?`${t.operation_key}:${t.name.trim().toLocaleLowerCase('pt-BR')}`:'safra';
@@ -40,7 +41,7 @@ export function createDynamicUi(api){
     $('#back').onclick=()=>{state.view='home';render()};
     $('#reorder-toggle').onclick=()=>{state.reorderOperations=!state.reorderOperations;render()};
     $('[data-safra]').onclick=()=>{state.view='setup';render()};
-    document.querySelectorAll('[data-group]').forEach(b=>b.onclick=()=>{state.groupName=b.dataset.group;state.dynamicContext={};state.view='groupSetup';render()});
+    document.querySelectorAll('[data-group]').forEach(b=>b.onclick=()=>{state.groupName=b.dataset.group;state.dynamicContext={};state.view=groupNeedsFront()?'groupSetup':'groupOptions';render()});
     document.querySelectorAll('[data-template]').forEach(b=>b.onclick=()=>{state.activeTemplate=state.templates.find(t=>t.id===b.dataset.template);state.dynamicValues={};state.dynamicResults=null;state.dynamicPoint=1;state.view='dynSetup';render()});
     document.querySelectorAll('[data-move]').forEach(b=>b.onclick=()=>{const from=Number(b.dataset.move),to=from+Number(b.dataset.direction);[items[from],items[to]]=[items[to],items[from]];state.operationOrder=items.map(item=>item.key);const uid=currentSession().user.id;localStorage.setItem(`cq-operation-order:${uid}`,JSON.stringify(state.operationOrder));localStorage.setItem(`cq-operation-order-dirty:${uid}`,'1');state.orderDirty=true;render();syncOrder()});
   }
@@ -51,8 +52,8 @@ export function createDynamicUi(api){
   }
   function renderGroupOptions(){
     const choices=published().filter(t=>t.group_name?.trim().toLocaleLowerCase('pt-BR')===state.groupName?.toLocaleLowerCase('pt-BR'));
-    shell(state.groupName,'PASSO 02 DE 03',`<div class="narrow"><button class="back" id="back">← Alterar frente</button><section class="card"><div class="section-num">AVALIAÇÃO</div><h2>O que será medido?</h2><div class="operation-list">${choices.map(t=>`<button class="operation-option" data-group-template="${t.id}"><b>${esc(t.name)}</b><span>Versão ${t.version}</span></button>`).join('')}</div></section></div>`);
-    $('#back').onclick=()=>{state.view='groupSetup';render()};
+    shell(state.groupName,'PASSO 02 DE 03',`<div class="narrow"><button class="back" id="back">← ${groupNeedsFront()?'Alterar frente':'Operações'}</button><section class="card"><div class="section-num">AVALIAÇÃO</div><h2>O que será medido?</h2><div class="operation-list">${choices.map(t=>`<button class="operation-option" data-group-template="${t.id}"><b>${esc(t.name)}</b><span>Versão ${t.version}</span></button>`).join('')}</div></section></div>`);
+    $('#back').onclick=()=>{state.view=groupNeedsFront()?'groupSetup':'operationPick';render()};
     document.querySelectorAll('[data-group-template]').forEach(b=>b.onclick=()=>{const t=choices.find(x=>x.id===b.dataset.groupTemplate);state.activeTemplate=t;state.dynamicValues={};state.dynamicResults=null;state.dynamicPoint=1;state.view=t.context_fields.some(key=>key!=='front_id')?'dynSetup':'dynForm';render()});
   }
 
