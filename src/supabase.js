@@ -13,4 +13,4 @@ export async function selectAll(table,query='select=*'){const out=[];for(let sta
 export async function insert(table,row){await ensureSession();return request(`/rest/v1/${table}`,{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(row)})}
 export async function upsert(table,row,conflict){await ensureSession();return request(`/rest/v1/${table}?on_conflict=${encodeURIComponent(conflict)}`,{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=representation'},body:JSON.stringify(row)})}
 export async function update(table,id,row){await ensureSession();return request(`/rest/v1/${table}?id=eq.${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify(row)})}
-export async function invokeFunction(name,payload){await ensureSession();return request(`/functions/v1/${encodeURIComponent(name)}`,{method:'POST',body:JSON.stringify(payload)})}
+export async function invokeFunction(name,payload){await ensureSession();const [fn,query]=name.split('?');return request(`/functions/v1/${encodeURIComponent(fn)}${query?'?'+query:''}`,{method:'POST',body:JSON.stringify(payload)})}
