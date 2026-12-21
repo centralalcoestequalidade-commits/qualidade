@@ -27,8 +27,10 @@ export function recalculateRecord(row,measurements,template){
     return {total_amostras:values.length,comprimento_medio_cm:sum('comprimento_cm')/values.length,media_brocas:brocas/(values.filter(s=>number(s.brocas)>0).length||1),total_brocas:brocas,gemas_viaveis:viaveis,gemas_inviaveis:inviaveis,total_gemas:total,percentual_gemas_viaveis:total?viaveis/total*100:0};
   }
   if(!template)throw new Error('Formulário da coleta não encontrado.');
+  const pointLimit=Number(template.context_fields?.find(x=>/^points:\d+$/.test(x))?.split(':')[1]||0);
   const scope={...measurements},results={};
-  for(const f of fields){if(f.required&&(measurements[f.key]==null||measurements[f.key]===''))throw new Error(`Informe ${f.label}.`);if((f.type==='number'||f.type==='numeric_choice')&&measurements[f.key]!=='')scope[f.key]=number(measurements[f.key]);}
+  if(pointLimit){for(const f of fields){const values=measurements[f.key];if(!Array.isArray(values)||values.length!==pointLimit)throw new Error(`Confira os ${pointLimit} valores de ${f.label}.`);scope[f.key]=values.reduce((sum,value)=>sum+number(value),0)}}
+  for(const f of fields){if(f.required&&(measurements[f.key]==null||measurements[f.key]===''))throw new Error(`Informe ${f.label}.`);if(!pointLimit&&(f.type==='number'||f.type==='numeric_choice')&&measurements[f.key]!=='')scope[f.key]=number(measurements[f.key]);}
   for(const f of template.calculated_fields||[]){results[f.key]=evaluate(f.expression,scope);scope[f.key]=results[f.key]}
   const prior=Object.keys(row.results||{}).filter(k=>!results.hasOwnProperty(k));
   if(prior.includes('bicos_fora_faixa')){
