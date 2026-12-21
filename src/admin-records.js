@@ -1,6 +1,8 @@
-export function createRecordsUi({state,shell,selectAll,esc,toast}){
+import {recalculateRecord} from './record-calculations.js';
+
+export function createRecordsUi({state,shell,selectAll,rpc,esc,toast}){
   const $=s=>document.querySelector(s);
-  let rows=[],filtered=[],selectedId=null,catalog=null;
+  let rows=[],filtered=[],selectedId=null,catalog=null,editing=false;
   const dateLocal=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
   const today=dateLocal();
   let from=today,to=today;
@@ -33,7 +35,7 @@ export function createRecordsUi({state,shell,selectAll,esc,toast}){
     try{
       const start=new Date(`${from}T00:00:00`).toISOString(),end=new Date(new Date(`${to}T00:00:00`).getTime()+86400000).toISOString();
       const [collections,fields,farms,fronts,shifts,harvesters,implementsRows,profiles]=await Promise.all([
-        selectAll('collections',`select=id,collector_id,field_id,front_id,shift_id,harvester_id,implement_id,operation_code,operation_template_id,methodology_version,point_number,measured_at,measurements,results,context_values&measured_at=gte.${encodeURIComponent(start)}&measured_at=lt.${encodeURIComponent(end)}&order=measured_at.desc`),
+        selectAll('collections',`select=id,collector_id,field_id,front_id,shift_id,harvester_id,implement_id,operation_code,operation_template_id,methodology_version,point_number,measured_at,measurements,results,context_values,correction_version&measured_at=gte.${encodeURIComponent(start)}&measured_at=lt.${encodeURIComponent(end)}&order=measured_at.desc`),
         selectAll('fields','select=id,farm_id,name'),selectAll('farms','select=id,name'),selectAll('fronts','select=id,name'),selectAll('shifts','select=id,name'),selectAll('harvesters','select=id,name'),selectAll('implements','select=id,name'),selectAll('profiles','select=id,full_name')
       ]);
       if(state.view!=='records')return;
@@ -53,7 +55,7 @@ export function createRecordsUi({state,shell,selectAll,esc,toast}){
     if(!filtered.some(row=>row.id===selectedId))selectedId=filtered[0]?.id||null;
     $('#records-count').textContent=`${filtered.length} registro${filtered.length===1?'':'s'}`;
     $('#records-body').innerHTML=filtered.length?filtered.map(row=>`<tr data-record="${esc(row.id)}" ${row.id===selectedId?'aria-selected="true"':''}><td>${esc(time(row.measured_at))}</td><td>${esc(name(row))}</td><td>${esc(farm(row))} · ${esc(field(row))}</td><td>${esc(front(row))} · ${esc(machine(row))}</td><td>${esc(shift(row))}</td><td>${esc(collector(row))}</td><td>${esc(result(row))}</td></tr>`).join(''):'<tr><td colspan="7">Nenhum registro encontrado para os filtros.</td></tr>';
-    $('#records-body').querySelectorAll('[data-record]').forEach(tr=>tr.onclick=()=>{selectedId=tr.dataset.record;applyFilters()});
+    $('#records-body').querySelectorAll('[data-record]').forEach(tr=>tr.onclick=()=>{selectedId=tr.dataset.record;editing=false;applyFilters()});
     const chosen=filtered.find(x=>x.id===selectedId)||filtered[0];selectedId=chosen?.id||null;detail(chosen);
   }
   function detail(row){
@@ -68,8 +70,40 @@ export function createRecordsUi({state,shell,selectAll,esc,toast}){
     const meters=v=>`${new Intl.NumberFormat('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)/100)} m`;
     const other=[['tch_estimado','TCH estimado'],['pisoteio','Pisoteio'],['metros_pisoteio','Metros analisados'],['metros_lineares','Espaçamento']].filter(([key])=>m[key]!=null).map(([key,title])=>`<div class="record-pair"><span>${title}</span><strong>${key==='metros_lineares'?(Number(m[key])===6666?'1,5 m':Number(m[key])===7142?'1,4 m':esc(fmt(m[key]))):esc(fmt(m[key]))}</strong></div>`).join('');
     const safraDetails=`<h3>PERDAS COLETADAS</h3><div class="record-compact-grid">${losses}</div>${parallel.length?`<div class="record-compact-title"><h3>PARALELISMO</h3><span>Média: ${esc(meters(parallelMean))}</span></div><div class="record-parallel">${parallel.map(v=>`<span>${esc(meters(v))}</span>`).join('')}</div>`:''}<h3>DADOS DA AVALIAÇÃO</h3><div class="record-compact-grid">${other}</div><div class="record-result-highlight"><span>Perda calculada</span><strong>${r.total_perdas!=null?esc(fmt(r.total_perdas))+' t/ha':'—'}${r.percentual_perdas!=null?' · '+esc(fmt(r.percentual_perdas))+'%':''}</strong>${r.percentual_pisoteio!=null?`<small>Pisoteio: ${esc(fmt(r.percentual_pisoteio))}%</small>`:''}</div>`;
-    target.innerHTML=`<div class="section-num">DETALHE DO REGISTRO</div><h2>${esc(name(row))}</h2><p>${esc(time(row.measured_at))} · ${esc(collector(row))}</p><div class="record-meta"><span>Fazenda <b>${esc(farm(row))}</b></span><span>Talhão <b>${esc(field(row))}</b></span><span>Frente <b>${esc(front(row))}</b></span><span>Turno <b>${esc(shift(row))}</b></span><span>${row.harvester_id?'Colhedora':'Implemento'} <b>${esc(machine(row))}</b></span><span>Ponto <b>${esc(row.point_number)}</b></span></div>${safra?safraDetails:`<h3>Medições</h3><div class="record-measures">${entries(row.measurements,'measurements')||'<p>Sem medições.</p>'}</div><h3>Resultados</h3><div class="record-measures">${entries(row.results,'results')||'<p>Sem resultados.</p>'}</div>`}`;
+    target.innerHTML=`<div class="section-num">DETALHE DO REGISTRO</div><h2>${esc(name(row))}</h2><p>${esc(time(row.measured_at))} · ${esc(collector(row))}</p><div class="record-meta"><span>Fazenda <b>${esc(farm(row))}</b></span><span>Talhão <b>${esc(field(row))}</b></span><span>Frente <b>${esc(front(row))}</b></span><span>Turno <b>${esc(shift(row))}</b></span><span>${row.harvester_id?'Colhedora':'Implemento'} <b>${esc(machine(row))}</b></span><span>Ponto <b>${esc(row.point_number)}</b></span></div>${safra?safraDetails:`<h3>Medições</h3><div class="record-measures">${entries(row.measurements,'measurements')||'<p>Sem medições.</p>'}</div><h3>Resultados</h3><div class="record-measures">${entries(row.results,'results')||'<p>Sem resultados.</p>'}</div>`}<div class="record-detail-actions"><button type="button" class="secondary" id="record-edit">Corrigir apontamento</button><button type="button" class="text-btn" id="record-history">Histórico de correções</button></div><div id="record-history-content"></div>`;
+    $('#record-edit').onclick=()=>edit(row);
+    $('#record-history').onclick=()=>history(row);
   }
+  const optionList=(items,id,optional=false)=>`${optional?'<option value="">Não informado</option>':''}${items.map(item=>`<option value="${esc(item.id)}" ${item.id===id?'selected':''}>${esc(item.name)}</option>`).join('')}`;
+  const selector=(key,title,items,id,optional=false)=>`<label><span>${title}</span><select name="${key}" ${optional?'':'required'}>${optionList(items,id,optional)}</select></label>`;
+  const fieldInput=(row,key,val,kind)=>{
+    const title=label(row,key,kind),definition=template(row)?.input_fields?.find(f=>f.key===key);
+    if(Array.isArray(val))return `<label class="record-wide"><span>${esc(title)} · ${val.length} ${val.length===1?'item':'itens'}</span><textarea name="${kind}.${esc(key)}" rows="5" data-json="true" required>${esc(JSON.stringify(val,null,2))}</textarea><small>Edite os valores entre colchetes. Para retirar uma amostra, remova o item correspondente.</small></label>`;
+    if(definition?.type==='choice'||definition?.type==='numeric_choice')return `<label><span>${esc(title)}</span><select name="${kind}.${esc(key)}">${optionList((definition.options||[]).map(x=>typeof x==='string'?{id:x,name:x}:{id:String(x.value),name:x.label}),String(val),!definition.required)}</select></label>`;
+    const numeric=typeof val==='number'||definition?.type==='number'||definition?.type==='numeric_choice';
+    return `<label><span>${esc(title)}</span><input name="${kind}.${esc(key)}" type="text" ${numeric?'inputmode="decimal" data-number="true"':''} value="${esc(val??'')}"></label>`;
+  };
+  function edit(row){
+    editing=true;
+    const target=$('#records-detail'),farmId=catalog.fields.find(f=>f.id===row.field_id)?.farm_id||'';
+    const context=Object.entries(row.context_values||{}).filter(([key,val])=>!['front_id','shift_id','harvester_id','implement_id'].includes(key)&&val!=null&&typeof val!=='object');
+    target.innerHTML=`<div class="section-num">CORRIGIR APONTAMENTO</div><h2>${esc(name(row))}</h2><p>Coletado por ${esc(collector(row))} em ${esc(time(row.measured_at))}.</p><form id="record-edit-form" class="record-edit-form"><h3>Local e equipamento</h3><div class="record-edit-grid">${selector('farm_id','Fazenda',catalog.farms,farmId)}${selector('field_id','Talhão',catalog.fields.filter(f=>f.farm_id===farmId),row.field_id)}${selector('front_id','Frente',catalog.fronts,row.front_id,true)}${selector('shift_id','Turno',catalog.shifts,row.shift_id,true)}${selector('harvester_id','Colhedora',catalog.harvesters,row.harvester_id,true)}${selector('implement_id','Implemento',catalog.implements,row.implement_id,true)}<label><span>Número do ponto</span><input name="point_number" type="number" min="1" step="1" required value="${esc(row.point_number)}"></label></div><h3>Medições</h3><div class="record-edit-grid">${Object.entries(row.measurements||{}).map(([key,val])=>fieldInput(row,key,val,'measurements')).join('')}</div>${context.length?`<h3>Outros dados do contexto</h3><div class="record-edit-grid">${context.map(([key,val])=>fieldInput(row,key,val,'context')).join('')}</div>`:''}<h3>Motivo da correção</h3><label><span>Explique o que foi corrigido</span><textarea name="reason" rows="3" minlength="5" required placeholder="Ex.: TCH informado incorretamente na coleta"></textarea></label><div class="record-edit-actions"><button type="button" class="secondary" id="record-cancel">Cancelar</button><button type="submit" class="primary">Recalcular e salvar</button></div></form>`;
+    const form=$('#record-edit-form'),farmSelect=form.elements.farm_id,fieldSelect=form.elements.field_id;
+    farmSelect.onchange=()=>{fieldSelect.innerHTML=optionList(catalog.fields.filter(f=>f.farm_id===farmSelect.value),'');fieldSelect.value=''};
+    $('#record-cancel').onclick=()=>{editing=false;detail(row)};
+    form.onsubmit=async event=>{event.preventDefault();const button=form.querySelector('[type=submit]');button.disabled=true;try{
+      const data=new FormData(form),measurements={...row.measurements},contextValues={...row.context_values};
+      for(const element of form.querySelectorAll('[name^="measurements."]')){const key=element.name.slice(13),raw=String(element.value).trim();measurements[key]=element.dataset.json?JSON.parse(raw):element.dataset.number?(raw===''?'':parseNumeric(raw)):raw}
+      for(const element of form.querySelectorAll('[name^="context."]')){const key=element.name.slice(8),raw=String(element.value).trim();contextValues[key]=element.dataset.number?(raw===''?'':parseNumeric(raw)):raw}
+      const fieldId=String(data.get('field_id')||'');if(!catalog.fields.some(f=>f.id===fieldId&&f.farm_id===data.get('farm_id')))throw new Error('Selecione um talhão da fazenda escolhida.');
+      const results=recalculateRecord(row,measurements,template(row));
+      const ids=key=>String(data.get(key)||'')||null;
+      const payload={p_id:row.id,p_version:row.correction_version||0,p_field_id:fieldId,p_front_id:ids('front_id'),p_shift_id:ids('shift_id'),p_harvester_id:ids('harvester_id'),p_implement_id:ids('implement_id'),p_point_number:Number(data.get('point_number')),p_measurements:measurements,p_results:results,p_context_values:{...contextValues,front_id:ids('front_id'),shift_id:ids('shift_id'),harvester_id:ids('harvester_id'),implement_id:ids('implement_id')},p_reason:String(data.get('reason')||'').trim()};
+      await rpc('correct_collection',payload);editing=false;await load();toast('Apontamento corrigido. O histórico foi registrado.');
+    }catch(error){toast(error.message);button.disabled=false}};
+  }
+  function parseNumeric(raw){const value=Number(raw.replace(',','.'));if(!Number.isFinite(value)||value<0)throw new Error('Informe números válidos, maiores ou iguais a zero.');return value}
+  async function history(row){const target=$('#record-history-content');target.innerHTML='<p>Carregando histórico…</p>';try{const changes=await selectAll('collection_corrections',`select=edited_at,edited_by,reason,old_data,new_data&collection_id=eq.${encodeURIComponent(row.id)}&order=edited_at.desc`);target.innerHTML=changes.length?`<h3>Histórico de correções</h3>${changes.map(change=>{const editor=catalog.profiles.find(p=>p.id===change.edited_by)?.full_name||'Administrador';return `<details class="record-history-item"><summary>${esc(time(change.edited_at))} · ${esc(editor)}</summary><p>${esc(change.reason)}</p><div class="record-history-columns"><div><b>Antes</b><pre>${esc(JSON.stringify(change.old_data,null,2))}</pre></div><div><b>Depois</b><pre>${esc(JSON.stringify(change.new_data,null,2))}</pre></div></div></details>`}).join('')}`:'<p>Nenhuma correção registrada.</p>'}catch(error){target.innerHTML=`<p>${esc(error.message)}</p>`}}
   function exportRows(){
     const keys=[...new Set(filtered.flatMap(row=>Object.keys(row.measurements||{})))],resultKeys=[...new Set(filtered.flatMap(row=>Object.keys(row.results||{})))];
     const headers=['Data/hora','Operação','Fazenda','Talhão','Frente','Turno','Colhedora','Implemento','Coletor','Ponto',...keys.map(k=>`Medição: ${label(filtered.find(r=>k in (r.measurements||{})),k,'measurements')}`),...resultKeys.map(k=>`Resultado: ${label(filtered.find(r=>k in (r.results||{})),k,'results')}`)];
