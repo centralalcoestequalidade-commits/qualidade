@@ -44,7 +44,7 @@ export function createDynamicUi(api){
       }else items.push({key:operationKey(t),name:t.name,detail:`Versão ${t.version} · ${t.input_fields.length} campos`,template:t});
     }
     const safraGroup=groups.get(`group:${code('Perdas na Colheita – Safra')}`);
-    if(safraGroup)items.splice(items.findIndex(item=>item.key==='safra'),1);
+    if(safraGroup){const index=items.findIndex(item=>item.key==='safra');if(index>=0)items.splice(index,1)}
     items.push(...groups.values());
     const positions=new Map((state.operationOrder||[]).map((key,i)=>[key,i]));
     items.sort((a,b)=>(positions.get(a.key)??Number.MAX_SAFE_INTEGER)-(positions.get(b.key)??Number.MAX_SAFE_INTEGER));
@@ -52,7 +52,7 @@ export function createDynamicUi(api){
     $('#back').onclick=()=>{state.view='home';render()};
     $('#reorder-toggle').onclick=()=>{state.reorderOperations=!state.reorderOperations;render()};
     $('#operation-search').oninput=e=>{const query=e.target.value.trim().toLocaleLowerCase('pt-BR');let shown=0;document.querySelectorAll('[data-operation-name]').forEach(row=>{row.hidden=Boolean(query)&&!row.dataset.operationName.includes(query);if(!row.hidden)shown++});$('#operation-empty').hidden=shown>0};
-    $('[data-safra]').onclick=()=>{state.view='setup';render()};
+    const safraButton=$('[data-safra]');if(safraButton)safraButton.onclick=()=>{state.view='setup';render()};
     document.querySelectorAll('[data-group]').forEach(b=>b.onclick=()=>{state.groupName=b.dataset.group;state.dynamicContext={};state.view=groupHasSetup()?'groupSetup':'groupOptions';render()});
     document.querySelectorAll('[data-template]').forEach(b=>b.onclick=()=>{state.activeTemplate=state.templates.find(t=>t.id===b.dataset.template);state.dynamicValues={};state.dynamicResults=null;state.dynamicPoint=1;state.view='dynSetup';render()});
     document.querySelectorAll('[data-move]').forEach(b=>b.onclick=()=>{const from=Number(b.dataset.move),to=from+Number(b.dataset.direction);[items[from],items[to]]=[items[to],items[from]];state.operationOrder=items.map(item=>item.key);const uid=currentSession().user.id;localStorage.setItem(`cq-operation-order:${uid}`,JSON.stringify(state.operationOrder));localStorage.setItem(`cq-operation-order-dirty:${uid}`,'1');state.orderDirty=true;render();syncOrder()});
