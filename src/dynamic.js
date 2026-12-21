@@ -14,7 +14,7 @@ export function createDynamicUi(api){
   const groupContextKeys=()=>Object.keys(contexts).filter(key=>groupTemplates().some(t=>t.context_fields.includes(`group:${key}`)));
   const groupChoiceFields=()=>groupTemplates().flatMap(t=>t.input_fields.filter(f=>f.before_group&&f.type==='choice').map(f=>({template:t,field:f})));
   const groupHasSetup=()=>groupNeedsFront()||groupContextKeys().length>0||groupChoiceFields().length>0;
-  const pendingContexts=t=>t.context_fields.filter(key=>contexts[key]&&!(t.group_name&&(key==='front_id'||t.context_fields.includes(`group:${key}`))));
+  const pendingContexts=t=>t.context_fields.filter(key=>contexts[key]&&!(t.group_name&&state.dynamicContext?.[key]));
   const groupChoiceKey=(t,f)=>`group_choice_${t.operation_key}_${f.key}`;
   async function reload(){state.templates=await select('operation_templates','select=*&order=name,version.desc')}
 
