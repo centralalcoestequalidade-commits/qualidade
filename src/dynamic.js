@@ -188,6 +188,22 @@ export function createDynamicUi(api){
     const earlyChoices=t.input_fields.filter(f=>f.before_group).map(f=>`<span>${esc(f.label)}: <b>${esc(state.dynamicContext?.[groupChoiceKey(t,f)]||'Não selecionado')}</b></span>`).join(' · ');
     shell(t.name,'PASSO 03 DE 03',`<div class="narrow"><button class="back" id="back">← Alterar contexto</button><div class="context"><span>${esc(farm)} · Talhão ${esc(field)}</span><strong>Ponto ${state.dynamicPoint||1}</strong></div>${earlyChoices?`<p class="muted">${earlyChoices}</p>`:''}<form id="dyn-form"><section class="card"><div class="section-num">MEDIÇÕES</div><h2>Informe os dados do ponto</h2><div class="grid2">${t.input_fields.filter(f=>!f.before_group).map(inputHtml).join('')}</div></section><section class="card results"><div class="section-num">RESULTADOS</div><h2>Confira antes de salvar</h2><button class="secondary full" type="button" id="dyn-calc">Calcular</button><div id="dyn-result">${resultHtml()}</div><button class="primary full" id="dyn-save" ${state.dynamicResults?'':'disabled'}>Salvar ponto e continuar →</button></section></form></div>`);
     $('#back').onclick=()=>{state.view=t.group_name&&!pendingContexts(t).length?'groupOptions':'dynSetup';render()};const form=$('#dyn-form');form.oninput=()=>{state.dynamicResults=null;$('#dyn-result').innerHTML='<p class="muted">Toque em Calcular para atualizar.</p>';$('#dyn-save').disabled=true};
+    if(isSafraTemplate(t)){
+      const tchField=t.input_fields.find(f=>/TCH estimado/i.test(f.label));
+      const tchInput=tchField?form.elements.namedItem(tchField.key):null;
+      if(tchInput){
+        const fieldId=state.context.field_id,year=new Date().getFullYear();
+        const hint=document.createElement('small');hint.className='muted';hint.textContent=`Buscando TCH do talhão para ${year}…`;tchInput.closest('label')?.append(hint);
+        select('field_tch',`select=tch&field_id=eq.${encodeURIComponent(fieldId)}&crop_year=eq.${year}&limit=1`).then(rows=>{
+          if(!form.isConnected||state.context.field_id!==fieldId)return;
+          const tch=Number(rows[0]?.tch);
+          if(rows.length&&Number.isFinite(tch)){
+            if(!tchInput.value.trim())tchInput.value=String(tch).replace('.',',');
+            hint.textContent=`TCH sugerido pelo PIMS · ${year}. Confira e ajuste se necessário.`;
+          }else hint.textContent=`Sem TCH cadastrado para ${year}. Informe o valor medido.`;
+        }).catch(()=>{if(form.isConnected)hint.textContent='Não foi possível consultar o TCH. Informe o valor manualmente.'});
+      }
+    }
     $('#dyn-calc').onclick=()=>{if(!form.reportValidity())return;try{const data=new FormData(form),values={};for(const f of t.input_fields){let raw=String(f.before_group?state.dynamicContext?.[groupChoiceKey(t,f)]??'':data.get(f.key)??'').trim();if(f.required&&!raw)throw new Error(`Selecione ${f.label}.`);if((f.type==='number'||f.type==='numeric_choice')&&raw){raw=raw.replace(',','.');if(!/^\d+(\.\d+)?$/.test(raw))throw new Error(`Confira ${f.label}.`);values[f.key]=Number(raw)}else values[f.key]=raw}const results={},scope={...values};for(const f of t.calculated_fields){results[f.key]=evaluate(f.expression,scope);scope[f.key]=results[f.key]}const bicos=bicosForaDaFaixa(t,values,results);if(bicos)results.bicos_fora_faixa=bicos;state.dynamicValues=values;state.dynamicResults=results;$('#dyn-result').innerHTML=resultHtml();$('#dyn-save').disabled=false}catch(err){toast(err.message)}};
     form.onsubmit=async e=>{e.preventDefault();if(!state.dynamicResults)return;const button=$('#dyn-save');button.disabled=true;const row={id:crypto.randomUUID(),collector_id:currentSession().user.id,field_id:state.context.field_id,front_id:state.dynamicContext?.front_id||null,shift_id:state.dynamicContext?.shift_id||null,harvester_id:state.dynamicContext?.harvester_id||null,implement_id:state.dynamicContext?.implement_id||null,operation_code:`custom_${t.operation_key}`,operation_template_id:t.id,methodology_version:t.version,point_number:state.dynamicPoint||1,measured_at:new Date().toISOString(),context_values:state.dynamicContext||{},measurements:state.dynamicValues,results:state.dynamicResults};try{await queuePut(row);state.dynamicPoint=(state.dynamicPoint||1)+1;state.dynamicValues={};state.dynamicResults=null;render();toast('Ponto salvo no aparelho.');syncQueue()}catch(err){toast(err.message);button.disabled=false}}
   }
