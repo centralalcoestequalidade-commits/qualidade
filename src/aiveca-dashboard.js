@@ -1,0 +1,44 @@
+import {aivecaTemplates,parseAiveca,summarizeAiveca} from './aiveca-dashboard-data.js';
+import {uniqueByNumber,fieldsForFarm,matchesLocation} from './dashboard-location.js';
+
+export function createAivecaDashboard({state,shell,selectAll,esc,toast}){
+  const $=s=>document.querySelector(s),today=()=>new Date().toLocaleDateString('en-CA');
+  let from=`${new Date().getFullYear()}-01-01`,to=today(),rows=[],catalog=null,requestId=0;
+  const fmt=n=>n==null?'—':new Intl.NumberFormat('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n);
+  const whole=n=>new Intl.NumberFormat('pt-BR').format(n);
+  const lookup=(items,id)=>items.find(x=>x.id===id)?.name||'—';
+  const options=(items,selected)=>items.map(x=>`<option value="${esc(x.id)}" ${x.id===selected?'selected':''}>${esc(x.name)}</option>`).join('');
+  function render(){
+    if(!['admin','viewer'].includes(state.profile?.role)){state.view='home';return}
+    shell('Aiveca','DASHBOARD / PREPARO DE SOLO',`<div class="harvest-dashboard aiveca-dashboard"><div class="harvest-banner"><div><span>QUALIDADE DO PREPARO</span><h2>Monitor de profundidade · Aiveca</h2><p>Amostras com 40 cm ou mais dentro do critério</p></div><div class="harvest-banner-meta"><span id="aiveca-updated">Carregando dados…</span><button type="button" class="secondary" id="aiveca-refresh">Atualizar</button></div></div><section class="card harvest-filters"><label><span>De</span><input type="date" id="aiveca-from" value="${from}"></label><label><span>Até</span><input type="date" id="aiveca-to" value="${to}"></label><label><span>Fazenda</span><select id="aiveca-farm"><option value="">Todas as fazendas</option></select></label><label><span>Talhão</span><select id="aiveca-field"><option value="">Selecione uma fazenda</option></select></label><button type="button" class="secondary" id="aiveca-clear">Limpar filtros</button></section><div id="aiveca-content" aria-live="polite"><section class="card">Carregando análises…</section></div></div>`);
+    $('#aiveca-from').onchange=e=>{from=e.target.value;load()};$('#aiveca-to').onchange=e=>{to=e.target.value;load()};$('#aiveca-refresh').onclick=load;
+    $('#aiveca-clear').onclick=()=>{from=`${new Date().getFullYear()}-01-01`;to=today();$('#aiveca-from').value=from;$('#aiveca-to').value=to;$('#aiveca-farm').value='';fillFields();load()};
+    $('#aiveca-farm').onchange=()=>{fillFields();filter()};$('#aiveca-field').onchange=filter;load();
+  }
+  function fill(id,items){const el=$(`#aiveca-${id}`),selected=el.value;el.innerHTML=el.options[0].outerHTML+options(items,selected);el.value=items.some(x=>x.id===selected)?selected:''}
+  function fillFields(){if(!catalog)return;const farm=$('#aiveca-farm').value;fill('field',fieldsForFarm(catalog.fields,catalog.farms,farm));$('#aiveca-field').disabled=!farm;$('#aiveca-field').options[0].textContent=farm?'Todos os talhões':'Selecione uma fazenda'}
+  async function load(){
+    const token=++requestId,target=$('#aiveca-content');if(!target)return;
+    if(!from||!to||from>to){target.innerHTML='<section class="card">Confira as datas do período.</section>';return}
+    const templates=aivecaTemplates(state.templates);if(!templates.length){target.innerHTML='<section class="card"><h2>Operação Aiveca não encontrada</h2><p>Publique o formulário de Aiveca no painel admin para acompanhar as medições.</p></section>';return}
+    target.innerHTML='<section class="card">Carregando análises…</section>';
+    try{
+      const start=new Date(`${from}T00:00:00`).toISOString(),end=new Date(new Date(`${to}T00:00:00`).getTime()+86400000).toISOString(),ids=templates.map(t=>t.id).join(',');
+      const [collections,fields,farms]=await Promise.all([selectAll('collections',`select=id,field_id,operation_template_id,measured_at,measurements,results&operation_template_id=in.(${ids})&measured_at=gte.${encodeURIComponent(start)}&measured_at=lt.${encodeURIComponent(end)}&order=measured_at.desc`),selectAll('fields','select=id,farm_id,name'),selectAll('farms','select=id,name')]);
+      if(token!==requestId||state.view!=='aivecaDashboard')return;
+      catalog={fields,farms};rows=collections.map(r=>parseAiveca(r,templates.find(t=>t.id===r.operation_template_id),fields.find(f=>f.id===r.field_id)?.farm_id));
+      fill('farm',uniqueByNumber(farms));fillFields();$('#aiveca-updated').textContent=`Atualizado em ${new Date().toLocaleString('pt-BR')}`;filter();
+    }catch(error){target.innerHTML=`<section class="card">${esc(error.message)}</section>`;toast(error.message)}
+  }
+  function filter(){if(!catalog)return;const farm=$('#aiveca-farm').value,field=$('#aiveca-field').value;draw(rows.filter(r=>matchesLocation(r.field_id,farm,field,catalog.fields,catalog.farms)))}
+  function draw(filtered){
+    const data=summarizeAiveca(filtered),valid=filtered.filter(r=>r.valid),months=[...new Set(valid.map(r=>r.measured_at.slice(0,7)))].sort(),byMonth=months.map(month=>({name:month, ...summarizeAiveca(valid.filter(r=>r.measured_at.startsWith(month)))}));
+    const farmIds=[...new Set(valid.map(r=>r.farm_id))],byFarm=farmIds.map(id=>({id,name:lookup(catalog.farms,id),...summarizeAiveca(valid.filter(r=>r.farm_id===id))})).sort((a,b)=>a.percent-b.percent),worst=byFarm[0];
+    const kpi=(title,value,caption,kind='')=>`<div class="harvest-kpi ${kind}"><span>${title}</span><strong>${value}</strong><small>${caption}</small></div>`;
+    const bars=byMonth.map(m=>`<div class="harvest-chart-col" title="${esc(m.name)} · ${whole(m.samples)} amostras"><b>${fmt(m.percent)}%</b><div class="harvest-chart-track"><div class="harvest-chart-fill ${m.percent<100?'bad':'good'}" style="height:${Math.max(2,m.percent*2.1)}px"></div></div><span>${esc(m.name.slice(5))}/${esc(m.name.slice(2,4))}</span></div>`).join('');
+    const farms=byFarm.map(f=>`<div class="harvest-horizontal-row"><b>${esc(f.name)}</b><div class="harvest-horizontal-track"><div class="harvest-horizontal-fill good" style="width:${f.percent}%"></div></div><strong>${fmt(f.percent)}%</strong></div>`).join('');
+    const details=filtered.map(r=>`<tr><td>${esc(new Date(r.measured_at).toLocaleDateString('pt-BR'))}</td><td>${esc(lookup(catalog.farms,r.farm_id))}</td><td>${esc(lookup(catalog.fields,r.field_id))}</td><td>${r.valid?whole(r.samples):'—'}</td><td>${r.valid?whole(r.inside):'—'}</td><td>${r.valid?whole(r.outside):'—'}</td><td>${r.valid?`${fmt(r.inside/r.samples*100)}%`:'—'}</td><td>${r.valid?'Válida':'Conferir dados'}</td></tr>`).join('');
+    $('#aiveca-content').innerHTML=`<div class="harvest-kpis aiveca-kpis">${kpi('Avaliações válidas',whole(data.evaluations),'Registros com profundidade')}${kpi('Amostras avaliadas',whole(data.samples),'Base do percentual')}${kpi('Dentro do critério',data.percent==null?'—':`${fmt(data.percent)}%`,'Amostras ≥ 40 cm')}${kpi('Dentro · amostras',whole(data.inside),'≥ 40 cm','good')}${kpi('Fora · amostras',whole(data.outside),'< 40 cm',data.outside?'bad':'')}${kpi('Conferir dados',whole(data.check),'Registros sem profundidade válida',data.check?'bad':'')}</div><section class="harvest-insight"><div><span>LEITURA EXECUTIVA</span><h3>${data.evaluations?`${fmt(data.percent)}% das amostras atingem 40 cm`:'Sem avaliações no período'}</h3><p>${data.evaluations?`${whole(data.inside)} de ${whole(data.samples)} amostras dentro do critério.`:'Selecione outro período ou aguarde as coletas.'}</p></div><div><span>MAIOR DESVIO POR FAZENDA</span><b>${esc(worst?.name||'—')}</b><small>${worst?`${whole(worst.outside)} amostras abaixo de 40 cm`:'Sem dados válidos'}</small></div><div><span>QUALIDADE DOS DADOS</span><b>${data.check?`${whole(data.check)} registro(s) para conferir`:'Contagens consistentes'}</b><small>Leituras sem profundidade válida ficam fora do percentual.</small></div></section><div class="aiveca-panels"><section class="card harvest-panel"><h3>Evolução mensal</h3><p>Percentual ponderado por amostras.</p><div class="harvest-chart">${bars||'<div class="harvest-empty">Sem dados válidos para o período</div>'}</div></section><section class="card harvest-panel"><h3>Resultado por fazenda</h3><p>Percentual de amostras com pelo menos 40 cm.</p>${farms||'<p>Sem dados válidos para o período</p>'}</section></div><section class="card harvest-panel aiveca-details"><h3>Detalhamento das avaliações</h3><p>Uma linha por avaliação · ${whole(filtered.length)} registros · ${whole(data.check)} para conferir.</p><div class="harvest-table-scroll"><table><thead><tr><th>Data</th><th>Fazenda</th><th>Talhão</th><th>Amostras</th><th>Dentro</th><th>Fora</th><th>% dentro</th><th>Status</th></tr></thead><tbody>${details||'<tr><td colspan="8">Sem avaliações no período.</td></tr>'}</tbody></table></div></section><p class="harvest-method">Metodologia: leituras de profundidade ≥ 40 cm ÷ total de leituras válidas × 100. Os filtros recalculam todos os indicadores.</p>`;
+  }
+  return {render};
+}
