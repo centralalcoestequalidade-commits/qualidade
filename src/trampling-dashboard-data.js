@@ -5,7 +5,10 @@ const numeric=value=>{if(value==null||value==='')return null;const n=Number(valu
 export function parseTrampling(row,farmId){
   const evaluated=numeric(row.measurements?.metros_pisoteio),trampled=numeric(row.measurements?.pisoteio);
   if(evaluated==null||trampled==null||evaluated<=0||trampled<0||trampled>evaluated)return null;
-  const parallel=Array.from({length:5},(_,i)=>numeric(row.measurements?.[`paralelismo_${i+1}`]));
+  const parallel=Array.from({length:5},(_,i)=>{
+    const value=numeric(row.measurements?.[`paralelismo_${i+1}`]);
+    return value!=null&&value>0&&value<3?value*100:value;
+  });
   const readings=parallel.filter(x=>x!=null);
   return {...row,farm_id:farmId,evaluated,trampled,incidence:trampled/evaluated*100,parallel,parallelMean:readings.length?readings.reduce((a,b)=>a+b,0)/readings.length:null};
 }

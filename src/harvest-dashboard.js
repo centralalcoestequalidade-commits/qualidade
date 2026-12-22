@@ -1,4 +1,5 @@
 import {summarizeHarvest,LOSS_LIMIT,COMPONENTS} from './harvest-dashboard-data.js';
+import {safraCollectionFilter,normalizeSafraCollection} from './safra-template.js';
 
 export function createHarvestDashboard({state,shell,selectAll,esc,toast}){
   const $=s=>document.querySelector(s),today=()=>new Date().toLocaleDateString('en-CA');
@@ -29,11 +30,11 @@ export function createHarvestDashboard({state,shell,selectAll,esc,toast}){
     try{
       const start=new Date(`${from}T00:00:00`).toISOString(),end=new Date(new Date(`${to}T00:00:00`).getTime()+86400000).toISOString();
       const [collections,fields,farms,fronts,harvesters,shifts]=await Promise.all([
-        selectAll('collections',`select=id,field_id,front_id,harvester_id,shift_id,measured_at,measurements,results&operation_code=eq.perdas_colheita_safra&measured_at=gte.${encodeURIComponent(start)}&measured_at=lt.${encodeURIComponent(end)}&order=measured_at.desc`),
+        selectAll('collections',`select=id,operation_code,operation_template_id,field_id,front_id,harvester_id,shift_id,measured_at,measurements,results&${safraCollectionFilter(state.templates)}&measured_at=gte.${encodeURIComponent(start)}&measured_at=lt.${encodeURIComponent(end)}&order=measured_at.desc`),
         selectAll('fields','select=id,farm_id,name'),selectAll('farms','select=id,name'),selectAll('fronts','select=id,name'),selectAll('harvesters','select=id,name'),selectAll('shifts','select=id,name')
       ]);
       if(token!==requestId||state.view!=='harvestDashboard')return;
-      rows=collections;catalog={fields,farms,fronts,harvesters,shifts};
+      rows=collections.map(row=>normalizeSafraCollection(row,state.templates.find(t=>t.id===row.operation_template_id)));catalog={fields,farms,fronts,harvesters,shifts};
       fillOptions('farm',farms);fillFields();fillOptions('front',fronts);fillOptions('machine',harvesters);fillOptions('shift',shifts);
       $('#harvest-updated').textContent=`Atualizado em ${new Date().toLocaleString('pt-BR')}`;
       filter();

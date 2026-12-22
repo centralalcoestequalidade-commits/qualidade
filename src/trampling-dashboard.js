@@ -1,5 +1,6 @@
 import {TRAMPLING_LIMIT,PARALLEL_MIN,PARALLEL_MAX,parseTrampling,summarizeTrampling,groupTrampling} from './trampling-dashboard-data.js';
 import {rpc} from './supabase.js';
+import {safraCollectionFilter,normalizeSafraCollection} from './safra-template.js';
 
 export function createTramplingDashboard({state,shell,selectAll,esc,toast}){
   const $=s=>document.querySelector(s),dateLocal=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
@@ -28,13 +29,13 @@ export function createTramplingDashboard({state,shell,selectAll,esc,toast}){
     try{
       const start=new Date(`${from}T00:00:00`).toISOString(),end=new Date(new Date(`${to}T00:00:00`).getTime()+86400000).toISOString();
       const [collections,fields,farms,fronts,harvesters,shifts,operators]=await Promise.all([
-        selectAll('collections',`select=id,collector_id,field_id,front_id,harvester_id,shift_id,measured_at,measurements,results&operation_code=eq.perdas_colheita_safra&measured_at=gte.${encodeURIComponent(start)}&measured_at=lt.${encodeURIComponent(end)}&order=measured_at.desc`),
+        selectAll('collections',`select=id,operation_code,operation_template_id,collector_id,field_id,front_id,harvester_id,shift_id,measured_at,measurements,results&${safraCollectionFilter(state.templates)}&measured_at=gte.${encodeURIComponent(start)}&measured_at=lt.${encodeURIComponent(end)}&order=measured_at.desc`),
         selectAll('fields','select=id,farm_id,name'),selectAll('farms','select=id,name'),selectAll('fronts','select=id,name'),selectAll('harvesters','select=id,name'),selectAll('shifts','select=id,name'),
         rpc('safra_operator_names',{}).catch(()=>selectAll('profiles','select=id,full_name').catch(()=>[]))
       ]);
       if(token!==requestId||state.view!=='tramplingDashboard')return;
       catalog={fields,farms,fronts,harvesters,shifts,operators};
-      rows=collections.map(row=>parseTrampling(row,fields.find(f=>f.id===row.field_id)?.farm_id)).filter(Boolean);
+      rows=collections.map(row=>parseTrampling(normalizeSafraCollection(row,state.templates.find(t=>t.id===row.operation_template_id)),fields.find(f=>f.id===row.field_id)?.farm_id)).filter(Boolean);
       fill('farm',farms);fillFields();fill('front',fronts);fill('machine',harvesters);fill('shift',shifts);
       fill('collector',[...new Set(rows.map(r=>r.collector_id).filter(Boolean))].map(id=>({id,name:operatorName(id)})).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')));
       $('#trampling-updated').textContent=`Atualizado em ${new Date().toLocaleString('pt-BR')}`;

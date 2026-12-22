@@ -1,4 +1,5 @@
 import {evaluate,validateFormula} from './expression.js';
+import {newSafraDraft,isSafraTemplate} from './safra-template.js';
 
 export function createDynamicUi(api){
   const {state,shell,esc,fmt,toast,selectHtml,render,queuePut,syncQueue,currentSession,select,insert,upsert,update}=api;
@@ -38,6 +39,7 @@ export function createDynamicUi(api){
     const items=[{key:'safra',name:'Perdas na Colheita – Safra',detail:'Formulário atual · 3 resultados',template:null}];
     const groups=new Map();
     for(const t of published()){
+      if(isSafraTemplate(t)){const legacy=items.findIndex(item=>item.key==='safra');if(legacy>=0)items.splice(legacy,1)}
       if(t.group_name?.trim()){
         const name=t.group_name.trim(),key=`group:${code(name)}`;
         if(!groups.has(key))groups.set(key,{key,name,detail:'Escolha a avaliação',group:name});
@@ -69,7 +71,7 @@ export function createDynamicUi(api){
   function renderGroupOptions(){
     const choices=groupTemplates();
     const selections=groupChoiceFields().map(({template,field})=>`<span>${esc(field.label)}: <b>${esc(state.dynamicContext?.[groupChoiceKey(template,field)]||'—')}</b></span>`).join(' · ');
-    const legacySafra=code(state.groupName)===code('Perdas na Colheita – Safra');
+    const legacySafra=code(state.groupName)===code('Perdas na Colheita – Safra')&&!published().some(isSafraTemplate);
     shell(state.groupName,'PASSO 02 DE 03',`<div class="narrow"><button class="back" id="back">← ${groupHasSetup()?'Alterar seleção':'Operações'}</button><section class="card"><div class="section-num">AVALIAÇÃO</div><h2>O que será medido?</h2>${selections?`<p class="muted">${selections}</p>`:''}<div class="operation-list">${legacySafra?'<button class="operation-option" id="group-legacy-safra"><b>Perdas na Colheita – Safra</b><span>Formulário atual</span></button>':''}${choices.map(t=>`<button class="operation-option" data-group-template="${t.id}"><b>${esc(t.name)}</b><span>Versão ${t.version}</span></button>`).join('')}</div></section></div>`);
     $('#back').onclick=()=>{state.view=groupHasSetup()?'groupSetup':'operationPick';render()};
     if(legacySafra)$('#group-legacy-safra').onclick=()=>{if(state.dynamicContext?.front_id)state.context.front_id=state.dynamicContext.front_id;state.view='setup';render()};
@@ -102,6 +104,10 @@ export function createDynamicUi(api){
     shell('Operações e formulários','ADMIN / METODOLOGIAS',`<div class="narrow"><button class="back" id="back">← Painel admin</button><section class="card"><div class="section-num">CRIAR</div><h2>Nova operação</h2><p class="muted">Defina os campos e cálculos; publique quando estiver pronta.</p><button class="primary" id="new">Criar operação →</button></section><section class="card"><div class="section-num">EXISTENTES</div><h2>Formulários</h2><p class="muted">Abra uma operação principal para escolher o formulário que deseja editar.</p>${groupCards}${standalone.map(row).join('')}${listed.length?'':'<p class="muted">Nenhuma operação configurável ainda.</p>'}</section></div>`);
     $('#back').onclick=()=>{state.view='admin';render()};
     $('#new').onclick=()=>{state.draft=blank();render()};
+    if(!state.templates.some(isSafraTemplate)){
+      $('#new').insertAdjacentHTML('afterend','<button type="button" class="secondary" id="new-safra" style="margin-left:10px">Preparar Perdas na Colheita – Safra</button>');
+      $('#new-safra').onclick=()=>{state.draft=newSafraDraft();render()};
+    }
     document.querySelectorAll('[data-admin-group]').forEach(el=>el.ontoggle=()=>{state.adminOpenGroup=el.open?el.dataset.adminGroup:null});
     document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{const t=state.templates.find(x=>x.id===b.dataset.open);if(t.status==='published'){const newer=state.templates.filter(x=>x.operation_key===t.operation_key);const version=Math.max(...newer.map(x=>x.version))+1;state.draft={...structuredClone(t),id:undefined,version,status:'draft'};toast('Edição aberta. Ao publicar, ela será uma nova versão; as coletas antigas ficam preservadas.')}else state.draft=structuredClone(t);render()});
     document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{const t=state.templates.find(x=>x.id===b.dataset.copy);state.draft={...structuredClone(t),id:undefined,operation_key:crypto.randomUUID(),version:1,status:'draft',name:`Cópia de ${t.name}`};render();toast('Cópia aberta como nova operação. Renomeie antes de publicar.')});
