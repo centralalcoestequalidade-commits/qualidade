@@ -1,4 +1,5 @@
 import {recalculateRecord} from './record-calculations.js';
+import {isSafraTemplate,normalizeSafraCollection} from './safra-template.js';
 
 export function createRecordsUi({state,shell,selectAll,rpc,esc,toast}){
   const $=s=>document.querySelector(s);
@@ -18,24 +19,26 @@ export function createRecordsUi({state,shell,selectAll,rpc,esc,toast}){
   const shift=row=>lookup(catalog?.shifts,row.shift_id);
   const machine=row=>row.harvester_id?lookup(catalog?.harvesters,row.harvester_id):row.implement_id?lookup(catalog?.implements,row.implement_id):'—';
   const collector=row=>catalog?.profiles.find(x=>x.id===row.collector_id)?.full_name||'—';
-  const result=row=>{const r=row.results||{};if(row.operation_code==='perdas_colheita_safra'&&r.percentual_perdas!=null)return `${fmt(r.percentual_perdas)}% perdas`;const fields=template(row)?.calculated_fields||[];const first=fields.find(f=>r[f.key]!=null);return first?`${fmt(r[first.key])} · ${first.label}`:'—'};
-  const label=(row,key,kind)=>{if(row.operation_code==='perdas_colheita_safra')return ({estilhaco:'Estilhaço',tolete:'Tolete',cana_inteira:'Cana inteira',toco:'Toco',ponta:'Ponta',tch_estimado:'TCH estimado',metros_pisoteio:'Metros de pisoteio',metros_lineares:'Metros lineares',pisoteio:'Pisoteio',total_perdas:'Total de perdas',percentual_perdas:'Percentual de perdas',percentual_pisoteio:'Percentual de pisoteio'})[key]||key.replaceAll('_',' ');return (kind==='measurements'?template(row)?.input_fields:template(row)?.calculated_fields)?.find(f=>f.key===key)?.label||key.replaceAll('_',' ')};
+  const isSafra=row=>row.operation_code==='perdas_colheita_safra'||isSafraTemplate(template(row));
+  const safraData=row=>normalizeSafraCollection(row,template(row));
+  const result=row=>{const r=row.results||{};if(isSafra(row)){const percent=safraData(row).results?.percentual_perdas;if(percent!=null)return `${fmt(percent)}% perdas`}const fields=template(row)?.calculated_fields||[];const first=fields.find(f=>r[f.key]!=null);return first?`${fmt(r[first.key])} · ${first.label}`:'—'};
+  const label=(row,key,kind)=>{if(row.operation_code==='perdas_colheita_safra')return ({estilhaco:'Estilhaço (g)',tolete:'Tolete (g)',cana_inteira:'Cana inteira (g)',toco:'Toco (g)',ponta:'Ponta (g)',tch_estimado:'TCH estimado (t/ha)',metros_pisoteio:'Metros avaliados',metros_lineares:'Espaçamento',pisoteio:'Metros com pisoteio',total_perdas:'Total de perdas (t/ha)',percentual_perdas:'Percentual de perdas (%)',percentual_pisoteio:'Percentual de pisoteio (%)'})[key]||key.replaceAll('_',' ');const raw=(kind==='measurements'?template(row)?.input_fields:template(row)?.calculated_fields)?.find(f=>f.key===key)?.label||key.replaceAll('_',' ');return isSafra(row)&&kind==='measurements'&&/^(Estilhaço|Tolete|Cana inteira|Toco|Ponta)\s*\(kg\)/i.test(raw)?raw.replace(/\(kg\)/i,'(g)'):raw};
   const value=v=>Array.isArray(v)?`${v.length} valores: ${v.map(fmt).join(', ')}`:v&&typeof v==='object'?JSON.stringify(v):fmt(v);
   function render(){
     if(state.profile?.role!=='admin'){state.view='home';return}
-    shell('Apontamentos de campo','ACOMPANHAMENTO',`<div class="records-page"><div class="records-intro"><p>Consulte os registros sincronizados pelo aplicativo e confira os dados antes de lançar no PIMS.</p><div class="records-exports"><button type="button" class="secondary" id="records-csv">CSV</button><button type="button" class="secondary" id="records-excel">Excel</button><button type="button" class="primary" id="records-pdf">PDF</button></div></div><section class="card records-filters"><label><span>Buscar talhão, frota ou operador</span><input id="records-search" type="search" placeholder="Digite um número ou nome"></label><label><span>De</span><input id="records-from" type="date" value="${from}"></label><label><span>Até</span><input id="records-to" type="date" value="${to}"></label><label><span>Operação</span><select id="records-operation"><option value="">Todas</option></select></label><label><span>Frente</span><select id="records-front"><option value="">Todas</option></select></label><label><span>Turno</span><select id="records-shift"><option value="">Todos</option></select></label></section><div class="records-content"><section class="card records-table-card"><div class="records-section-head"><h2>Registros sincronizados</h2><span id="records-count">Carregando…</span></div><div class="records-table-wrap"><table><thead><tr><th>Data/hora</th><th>Operação</th><th>Fazenda / talhão</th><th>Frente / frota</th><th>Turno</th><th>Coletor</th><th>Resultado</th></tr></thead><tbody id="records-body"></tbody></table></div></section><aside class="card records-detail" id="records-detail"><p>Selecione um registro para ver as medições.</p></aside></div></div>`);
+    shell('Apontamentos de campo','ACOMPANHAMENTO',`<div class="records-page"><div class="records-intro"><p>Consulte os registros sincronizados pelo aplicativo e confira os dados antes de lançar no PIMS.</p><div class="records-exports"><button type="button" class="secondary" id="records-csv">CSV</button><button type="button" class="secondary" id="records-excel">Excel</button><button type="button" class="primary" id="records-pdf">PDF</button></div></div><section class="card records-filters"><label><span>Buscar talhão, frota ou operador</span><input id="records-search" type="search" placeholder="Digite um número ou nome"></label><label><span>De</span><input id="records-from" type="date" value="${from}"></label><label><span>Até</span><input id="records-to" type="date" value="${to}"></label><label><span>Operação</span><select id="records-operation"><option value="">Todas</option></select></label><label><span>Frente</span><select id="records-front"><option value="">Todas</option></select></label><label><span>Turno</span><select id="records-shift"><option value="">Todos</option></select></label><label><span>Lançamento no PIMS</span><select id="records-pims"><option value="">Todos</option><option value="pending">Pendentes</option><option value="entered">Lançados</option></select></label></section><div class="records-content"><section class="card records-table-card"><div class="records-section-head"><h2>Registros sincronizados</h2><span id="records-count">Carregando…</span></div><div class="records-table-wrap"><table><thead><tr><th>Data/hora</th><th>Operação</th><th>Fazenda / talhão</th><th>Frente / frota</th><th>Turno</th><th>Coletor</th><th>Resultado</th><th>PIMS</th></tr></thead><tbody id="records-body"></tbody></table></div></section><aside class="card records-detail" id="records-detail"><p>Selecione um registro para ver as medições.</p></aside></div></div>`);
     $('#records-from').onchange=e=>{from=e.target.value;load()};$('#records-to').onchange=e=>{to=e.target.value;load()};
-    ['search','operation','front','shift'].forEach(key=>{const el=$(`#records-${key}`);el.oninput=applyFilters;el.onchange=applyFilters});
+    ['search','operation','front','shift','pims'].forEach(key=>{const el=$(`#records-${key}`);el.oninput=applyFilters;el.onchange=applyFilters});
     $('#records-csv').onclick=()=>exportCsv();$('#records-excel').onclick=()=>exportExcel();$('#records-pdf').onclick=()=>exportPdf();
     load();
   }
   async function load(){
-    const body=$('#records-body');body.innerHTML='<tr><td colspan="7">Carregando registros…</td></tr>';
-    if(!from||!to||from>to){body.innerHTML='<tr><td colspan="7">Confira o período selecionado.</td></tr>';return}
+    const body=$('#records-body');body.innerHTML='<tr><td colspan="8">Carregando registros…</td></tr>';
+    if(!from||!to||from>to){body.innerHTML='<tr><td colspan="8">Confira o período selecionado.</td></tr>';return}
     try{
       const start=new Date(`${from}T00:00:00`).toISOString(),end=new Date(new Date(`${to}T00:00:00`).getTime()+86400000).toISOString();
       const [collections,fields,farms,fronts,shifts,harvesters,implementsRows,profiles]=await Promise.all([
-        selectAll('collections',`select=id,collector_id,field_id,front_id,shift_id,harvester_id,implement_id,operation_code,operation_template_id,methodology_version,point_number,measured_at,measurements,results,context_values,correction_version&measured_at=gte.${encodeURIComponent(start)}&measured_at=lt.${encodeURIComponent(end)}&order=measured_at.desc`),
+        selectAll('collections',`select=id,collector_id,field_id,front_id,shift_id,harvester_id,implement_id,operation_code,operation_template_id,methodology_version,point_number,measured_at,measurements,results,context_values,correction_version,pims_entered_at&measured_at=gte.${encodeURIComponent(start)}&measured_at=lt.${encodeURIComponent(end)}&order=measured_at.desc`),
         selectAll('fields','select=id,farm_id,name'),selectAll('farms','select=id,name'),selectAll('fronts','select=id,name'),selectAll('shifts','select=id,name'),selectAll('harvesters','select=id,name'),selectAll('implements','select=id,name'),selectAll('profiles','select=id,full_name')
       ]);
       if(state.view!=='records')return;
@@ -46,25 +49,28 @@ export function createRecordsUi({state,shell,selectAll,rpc,esc,toast}){
       $('#records-front').innerHTML='<option value="">Todas</option>'+fronts.filter(x=>rows.some(r=>r.front_id===x.id)).map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');$('#records-front').value=currentFront;
       $('#records-shift').innerHTML='<option value="">Todos</option>'+shifts.filter(x=>rows.some(r=>r.shift_id===x.id)).map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');$('#records-shift').value=currentShift;
       applyFilters();
-    }catch(err){body.innerHTML=`<tr><td colspan="7">${esc(err.message)}</td></tr>`;toast(err.message)}
+    }catch(err){body.innerHTML=`<tr><td colspan="8">${esc(err.message)}</td></tr>`;toast(err.message)}
   }
   function applyFilters(){
     if(!catalog)return;
-    const q=norm($('#records-search').value.trim()),op=$('#records-operation').value,fr=$('#records-front').value,sh=$('#records-shift').value;
-    filtered=rows.filter(row=>(!op||name(row)===op)&&(!fr||row.front_id===fr)&&(!sh||row.shift_id===sh)&&(!q||norm([name(row),farm(row),field(row),front(row),shift(row),machine(row),collector(row)].join(' ')).includes(q)));
+    const q=norm($('#records-search').value.trim()),op=$('#records-operation').value,fr=$('#records-front').value,sh=$('#records-shift').value,pims=$('#records-pims').value;
+    filtered=rows.filter(row=>(!op||name(row)===op)&&(!fr||row.front_id===fr)&&(!sh||row.shift_id===sh)&&(!pims||(pims==='entered'?Boolean(row.pims_entered_at):!row.pims_entered_at))&&(!q||norm([name(row),farm(row),field(row),front(row),shift(row),machine(row),collector(row)].join(' ')).includes(q)));
     if(!filtered.some(row=>row.id===selectedId))selectedId=filtered[0]?.id||null;
-    $('#records-count').textContent=`${filtered.length} registro${filtered.length===1?'':'s'}`;
-    $('#records-body').innerHTML=filtered.length?filtered.map(row=>`<tr data-record="${esc(row.id)}" ${row.id===selectedId?'aria-selected="true"':''}><td>${esc(time(row.measured_at))}</td><td>${esc(name(row))}</td><td>${esc(farm(row))} · ${esc(field(row))}</td><td>${esc(front(row))} · ${esc(machine(row))}</td><td>${esc(shift(row))}</td><td>${esc(collector(row))}</td><td>${esc(result(row))}</td></tr>`).join(''):'<tr><td colspan="7">Nenhum registro encontrado para os filtros.</td></tr>';
-    $('#records-body').querySelectorAll('[data-record]').forEach(tr=>tr.onclick=()=>{selectedId=tr.dataset.record;editing=false;applyFilters()});
+    $('#records-count').textContent=`${filtered.length} registro${filtered.length===1?'':'s'} · ${filtered.filter(row=>!row.pims_entered_at).length} pendente(s)`;
+    $('#records-body').innerHTML=filtered.length?filtered.map(row=>`<tr data-record="${esc(row.id)}" ${row.id===selectedId?'aria-selected="true"':''}><td>${esc(time(row.measured_at))}</td><td>${esc(name(row))}</td><td>${esc(farm(row))} · ${esc(field(row))}</td><td>${esc(front(row))} · ${esc(machine(row))}</td><td>${esc(shift(row))}</td><td>${esc(collector(row))}</td><td>${esc(result(row))}</td><td><label class="record-pims-check"><input type="checkbox" data-pims="${esc(row.id)}" aria-label="Lançado no PIMS: ${esc(name(row))}, ${esc(farm(row))}, talhão ${esc(field(row))}" ${row.pims_entered_at?'checked':''}><span>${row.pims_entered_at?'Lançado':'Pendente'}</span></label></td></tr>`).join(''):'<tr><td colspan="8">Nenhum registro encontrado para os filtros.</td></tr>';
+    $('#records-body').querySelectorAll('[data-record]').forEach(tr=>tr.onclick=event=>{if(event.target.closest('.record-pims-check'))return;selectedId=tr.dataset.record;editing=false;applyFilters()});
+    $('#records-body').querySelectorAll('[data-pims]').forEach(box=>box.onchange=async()=>{const row=rows.find(item=>item.id===box.dataset.pims),entered=box.checked;box.disabled=true;try{const time=await rpc('set_collection_pims_entry',{p_id:row.id,p_entered:entered});row.pims_entered_at=entered?time||new Date().toISOString():null;applyFilters();toast(entered?'Marcado como lançado no PIMS.':'Marcação do PIMS removida.')}catch(error){box.checked=!entered;box.disabled=false;toast(error.message)}});
     const chosen=filtered.find(x=>x.id===selectedId)||filtered[0];selectedId=chosen?.id||null;detail(chosen);
   }
   function detail(row){
     const target=$('#records-detail');if(!row){target.innerHTML='<p>Selecione um registro para ver as medições.</p>';return}
     const entries=(obj,kind)=>Object.entries(obj||{}).map(([key,val])=>`<div class="record-measure"><span>${esc(label(row,key,kind))}</span><strong>${esc(value(val))}</strong></div>`).join('');
-    const safra=row.operation_code==='perdas_colheita_safra';
-    const m=row.measurements||{},r=row.results||{};
+    const safra=isSafra(row);
+    const normalized=safra?safraData(row):row;
+    const m=normalized.measurements||{},r=normalized.results||{};
     const lossKeys=['estilhaco','tolete','cana_inteira','toco','ponta'];
-    const losses=lossKeys.filter(k=>m[k]!=null).map(k=>`<div class="record-pair"><span>${esc(label(row,k,'measurements'))}</span><strong>${esc(fmt(m[k]))}</strong></div>`).join('');
+    const lossLabels={estilhaco:'Estilhaço (g)',tolete:'Tolete (g)',cana_inteira:'Cana inteira (g)',toco:'Toco (g)',ponta:'Ponta (g)'};
+    const losses=lossKeys.filter(k=>m[k]!=null).map(k=>`<div class="record-pair"><span>${lossLabels[k]}</span><strong>${esc(fmt(m[k]))}</strong></div>`).join('');
     const parallel=Array.from({length:5},(_,i)=>m[`paralelismo_${i+1}`]).filter(v=>v!=null&&Number.isFinite(Number(v)));
     const parallelMean=parallel.length?parallel.reduce((sum,v)=>sum+Number(v),0)/parallel.length:null;
     const meters=v=>`${new Intl.NumberFormat('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)/100)} m`;
@@ -106,8 +112,8 @@ export function createRecordsUi({state,shell,selectAll,rpc,esc,toast}){
   async function history(row){const target=$('#record-history-content');target.innerHTML='<p>Carregando histórico…</p>';try{const changes=await selectAll('collection_corrections',`select=edited_at,edited_by,reason,old_data,new_data&collection_id=eq.${encodeURIComponent(row.id)}&order=edited_at.desc`);target.innerHTML=changes.length?`<h3>Histórico de correções</h3>${changes.map(change=>{const editor=catalog.profiles.find(p=>p.id===change.edited_by)?.full_name||'Administrador';return `<details class="record-history-item"><summary>${esc(time(change.edited_at))} · ${esc(editor)}</summary><p>${esc(change.reason)}</p><div class="record-history-columns"><div><b>Antes</b><pre>${esc(JSON.stringify(change.old_data,null,2))}</pre></div><div><b>Depois</b><pre>${esc(JSON.stringify(change.new_data,null,2))}</pre></div></div></details>`}).join('')}`:'<p>Nenhuma correção registrada.</p>'}catch(error){target.innerHTML=`<p>${esc(error.message)}</p>`}}
   function exportRows(){
     const keys=[...new Set(filtered.flatMap(row=>Object.keys(row.measurements||{})))],resultKeys=[...new Set(filtered.flatMap(row=>Object.keys(row.results||{})))];
-    const headers=['Data/hora','Operação','Fazenda','Talhão','Frente','Turno','Colhedora','Implemento','Coletor','Ponto',...keys.map(k=>`Medição: ${label(filtered.find(r=>k in (r.measurements||{})),k,'measurements')}`),...resultKeys.map(k=>`Resultado: ${label(filtered.find(r=>k in (r.results||{})),k,'results')}`)];
-    const data=filtered.map(row=>[time(row.measured_at),name(row),farm(row),field(row),front(row),shift(row),row.harvester_id?machine(row):'',row.implement_id?machine(row):'',collector(row),row.point_number,...keys.map(k=>row.measurements?.[k]??''),...resultKeys.map(k=>row.results?.[k]??'')].map(v=>v&&typeof v==='object'?JSON.stringify(v):v));
+    const headers=['Data/hora','Operação','Fazenda','Talhão','Frente','Turno','Colhedora','Implemento','Coletor','Ponto','Lançado no PIMS',...keys.map(k=>`Medição: ${label(filtered.find(r=>k in (r.measurements||{})),k,'measurements')}`),...resultKeys.map(k=>`Resultado: ${label(filtered.find(r=>k in (r.results||{})),k,'results')}`)];
+    const data=filtered.map(row=>[time(row.measured_at),name(row),farm(row),field(row),front(row),shift(row),row.harvester_id?machine(row):'',row.implement_id?machine(row):'',collector(row),row.point_number,row.pims_entered_at?'Sim':'Não',...keys.map(k=>row.measurements?.[k]??''),...resultKeys.map(k=>row.results?.[k]??'')].map(v=>v&&typeof v==='object'?JSON.stringify(v):v));
     return [headers,...data];
   }
   function download(blob,filename){const link=document.createElement('a'),url=URL.createObjectURL(blob);link.href=url;link.download=filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}
