@@ -1,3 +1,4 @@
+import {uniqueByNumber,fieldsForFarm,matchesLocation} from './dashboard-location.js';
 import {TRAMPLING_LIMIT,PARALLEL_MIN,PARALLEL_MAX,parseTrampling,summarizeTrampling,groupTrampling} from './trampling-dashboard-data.js';
 import {rpc} from './supabase.js';
 import {safraCollectionFilter,normalizeSafraCollection} from './safra-template.js';
@@ -16,12 +17,12 @@ export function createTramplingDashboard({state,shell,selectAll,esc,toast}){
     if(!['admin','viewer'].includes(state.profile?.role)){state.view='home';return}
     shell('Pisoteio na Colheita','DASHBOARD / PERDAS NA COLHEITA – SAFRA',`<div class="harvest-dashboard trampling-dashboard"><div class="harvest-banner"><div><span>OPERAÇÃO AGRÍCOLA · QUALIDADE DA COLHEITA</span><h2>Monitor de Pisoteio</h2><p>Incidência ponderada por metros avaliados · limite aceitável: ${fmt(TRAMPLING_LIMIT)}%</p></div><div class="harvest-banner-meta"><span id="trampling-updated">Carregando dados…</span><button type="button" class="secondary" id="trampling-refresh">Atualizar</button></div></div><section class="card harvest-filters trampling-filters"><label><span>De</span><input id="trampling-from" type="date" value="${from}"></label><label><span>Até</span><input id="trampling-to" type="date" value="${to}"></label><label><span>Fazenda</span><select id="trampling-farm"><option value="">Todas as fazendas</option></select></label><label><span>Talhão</span><select id="trampling-field"><option value="">Todos os talhões</option></select></label><label><span>Frente</span><select id="trampling-front"><option value="">Todas as frentes</option></select></label><label><span>Máquina</span><select id="trampling-machine"><option value="">Todas as máquinas</option></select></label><label><span>Turno</span><select id="trampling-shift"><option value="">Todos os turnos</option></select></label><label><span>Responsável</span><select id="trampling-collector"><option value="">Todos os responsáveis</option></select></label><button type="button" class="secondary" id="trampling-clear">Limpar filtros</button></section><div id="trampling-content" aria-live="polite"><section class="card">Carregando análises…</section></div></div>`);
     $('#trampling-from').onchange=e=>{from=e.target.value;load()};$('#trampling-to').onchange=e=>{to=e.target.value;load()};$('#trampling-refresh').onclick=load;
-    $('#trampling-clear').onclick=()=>{from=`${new Date().getFullYear()}-01-01`;to=dateLocal();$('#trampling-from').value=from;$('#trampling-to').value=to;for(const id of ['farm','field','front','machine','shift','collector'])$(`#trampling-${id}`).value='';load()};
+    $('#trampling-clear').onclick=()=>{from=`${new Date().getFullYear()}-01-01`;to=dateLocal();$('#trampling-from').value=from;$('#trampling-to').value=to;for(const id of ['farm','field','front','machine','shift','collector'])$(`#trampling-${id}`).value='';fillFields();load()};
     $('#trampling-farm').onchange=()=>{fillFields();filter()};for(const id of ['field','front','machine','shift','collector'])$(`#trampling-${id}`).onchange=filter;
     load();
   }
   function fill(id,items){const select=$(`#trampling-${id}`),previous=select.value;select.innerHTML=select.options[0].outerHTML+options(items,previous);select.value=items.some(x=>x.id===previous)?previous:''}
-  function fillFields(){if(catalog)fill('field',catalog.fields.filter(f=>!$('#trampling-farm').value||f.farm_id===$('#trampling-farm').value))}
+  function fillFields(){if(!catalog)return;const farm=$('#trampling-farm').value;fill('field',fieldsForFarm(catalog.fields,catalog.farms,farm));const field=$('#trampling-field');field.disabled=!farm;field.options[0].textContent=farm?'Todos os talhões':'Selecione uma fazenda'}
   async function load(){
     const token=++requestId,target=$('#trampling-content');if(!target)return;
     if(!from||!to||from>to){target.innerHTML='<section class="card">Confira as datas do período.</section>';return}
@@ -36,13 +37,13 @@ export function createTramplingDashboard({state,shell,selectAll,esc,toast}){
       if(token!==requestId||state.view!=='tramplingDashboard')return;
       catalog={fields,farms,fronts,harvesters,shifts,operators};
       rows=collections.map(row=>parseTrampling(normalizeSafraCollection(row,state.templates.find(t=>t.id===row.operation_template_id)),fields.find(f=>f.id===row.field_id)?.farm_id)).filter(Boolean);
-      fill('farm',farms);fillFields();fill('front',fronts);fill('machine',harvesters);fill('shift',shifts);
+      fill('farm',uniqueByNumber(farms));fillFields();fill('front',fronts);fill('machine',harvesters);fill('shift',shifts);
       fill('collector',[...new Set(rows.map(r=>r.collector_id).filter(Boolean))].map(id=>({id,name:operatorName(id)})).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')));
       $('#trampling-updated').textContent=`Atualizado em ${new Date().toLocaleString('pt-BR')}`;
       filter();
     }catch(error){target.innerHTML=`<section class="card">${esc(error.message)}</section>`;toast(error.message)}
   }
-  function filter(){if(!catalog)return;const farm=$('#trampling-farm').value,field=$('#trampling-field').value,front=$('#trampling-front').value,machine=$('#trampling-machine').value,shift=$('#trampling-shift').value,collector=$('#trampling-collector').value;draw(rows.filter(r=>(!farm||r.farm_id===farm)&&(!field||r.field_id===field)&&(!front||r.front_id===front)&&(!machine||r.harvester_id===machine)&&(!shift||r.shift_id===shift)&&(!collector||r.collector_id===collector)))}
+  function filter(){if(!catalog)return;const farm=$('#trampling-farm').value,field=$('#trampling-field').value,front=$('#trampling-front').value,machine=$('#trampling-machine').value,shift=$('#trampling-shift').value,collector=$('#trampling-collector').value;draw(rows.filter(r=>matchesLocation(r.field_id,farm,field,catalog.fields,catalog.farms)&&(!front||r.front_id===front)&&(!machine||r.harvester_id===machine)&&(!shift||r.shift_id===shift)&&(!collector||r.collector_id===collector)))}
   function draw(filtered){
     const overall=summarizeTrampling(filtered),fronts=groupTrampling(filtered,r=>r.front_id,id=>lookup(catalog.fronts,id)),machines=groupTrampling(filtered,r=>r.harvester_id,id=>lookup(catalog.harvesters,id)).sort((a,b)=>(b.incidence||0)-(a.incidence||0));
     const worst=fronts.slice().sort((a,b)=>(b.incidence||0)-(a.incidence||0))[0],worstMachine=machines[0];

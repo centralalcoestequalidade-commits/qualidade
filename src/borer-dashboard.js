@@ -1,3 +1,4 @@
+import {uniqueByNumber,fieldsForFarm,matchesLocation} from './dashboard-location.js';
 import {BORER_LIMIT,borerTemplates,parseBorer,summarizeBorer} from './borer-dashboard-data.js';
 
 export function createBorerDashboard({state,shell,selectAll,esc,toast}){
@@ -15,12 +16,12 @@ export function createBorerDashboard({state,shell,selectAll,esc,toast}){
     shell('Infestação Final – Broca do Colmo','DASHBOARD / PERDAS NA COLHEITA – SAFRA',`<div class="harvest-dashboard borer-dashboard"><div class="harvest-banner"><div><span>MONITORAMENTO DE BROCA FINAL</span><h2>Infestação Final – Broca do Colmo</h2><p>Incidência ponderada pelos entrenós avaliados · limite operacional: ${fmt(BORER_LIMIT)}%</p></div><div class="harvest-banner-meta"><span id="borer-updated">Carregando dados…</span><button type="button" class="secondary" id="borer-refresh">Atualizar</button></div></div><section class="card harvest-filters borer-filters"><label><span>De</span><input type="date" id="borer-from" value="${from}"></label><label><span>Até</span><input type="date" id="borer-to" value="${to}"></label><label><span>Fazenda</span><select id="borer-farm"><option value="">Todas as fazendas</option></select></label><label><span>Talhão</span><select id="borer-field"><option value="">Todos os talhões</option></select></label><label><span>Frente</span><select id="borer-front"><option value="">Todas as frentes</option></select></label><button type="button" class="secondary" id="borer-clear">Limpar filtros</button></section><div id="borer-content" aria-live="polite"><section class="card">Carregando análises…</section></div></div>`);
     $('#borer-from').onchange=e=>{from=e.target.value;load()};$('#borer-to').onchange=e=>{to=e.target.value;load()};
     $('#borer-refresh').onclick=load;
-    $('#borer-clear').onclick=()=>{from=`${new Date().getFullYear()}-01-01`;to=localDate();$('#borer-from').value=from;$('#borer-to').value=to;for(const name of ['farm','field','front'])$(`#borer-${name}`).value='';load()};
+    $('#borer-clear').onclick=()=>{from=`${new Date().getFullYear()}-01-01`;to=localDate();$('#borer-from').value=from;$('#borer-to').value=to;for(const name of ['farm','field','front'])$(`#borer-${name}`).value='';fillFields();load()};
     $('#borer-farm').onchange=()=>{fillFields();filter()};$('#borer-field').onchange=filter;$('#borer-front').onchange=filter;
     load();
   }
   function fill(name,items){const select=$(`#borer-${name}`),old=select.value;select.innerHTML=select.options[0].outerHTML+option(items,old);select.value=items.some(x=>x.id===old)?old:''}
-  function fillFields(){if(catalog)fill('field',catalog.fields.filter(x=>!$('#borer-farm').value||x.farm_id===$('#borer-farm').value))}
+  function fillFields(){if(!catalog)return;const farm=$('#borer-farm').value;fill('field',fieldsForFarm(catalog.fields,catalog.farms,farm));const field=$('#borer-field');field.disabled=!farm;field.options[0].textContent=farm?'Todos os talhões':'Selecione uma fazenda'}
   async function load(){
     const token=++requestId,target=$('#borer-content');if(!target)return;
     if(!from||!to||from>to){target.innerHTML='<section class="card">Confira as datas do período.</section>';return}
@@ -37,12 +38,12 @@ export function createBorerDashboard({state,shell,selectAll,esc,toast}){
       if(token!==requestId||state.view!=='borerDashboard')return;
       catalog={fields,farms,fronts};
       rows=collections.map(row=>parseBorer(row,templates.find(t=>t.id===row.operation_template_id),fields.find(f=>f.id===row.field_id)?.farm_id)).filter(Boolean);
-      fill('farm',farms);fillFields();fill('front',fronts);
+      fill('farm',uniqueByNumber(farms));fillFields();fill('front',fronts);
       $('#borer-updated').textContent=`Atualizado em ${new Date().toLocaleString('pt-BR')}`;
       filter();
     }catch(error){target.innerHTML=`<section class="card">${esc(error.message)}</section>`;toast(error.message)}
   }
-  function filter(){if(!catalog)return;const farm=$('#borer-farm').value,field=$('#borer-field').value,front=$('#borer-front').value;draw(rows.filter(r=>(!farm||r.farm_id===farm)&&(!field||r.field_id===field)&&(!front||r.front_id===front)))}
+  function filter(){if(!catalog)return;const farm=$('#borer-farm').value,field=$('#borer-field').value,front=$('#borer-front').value;draw(rows.filter(r=>matchesLocation(r.field_id,farm,field,catalog.fields,catalog.farms)&&(!front||r.front_id===front)))}
   function draw(filtered){
     const data=summarizeBorer(filtered,id=>label(catalog.fronts,id),id=>label(catalog.farms,id));
     const {overall,fronts,farms,months,heat}=data;

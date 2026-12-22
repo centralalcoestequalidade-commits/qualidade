@@ -1,3 +1,4 @@
+import {uniqueByNumber,fieldsForFarm,matchesLocation} from './dashboard-location.js';
 import {summarizeHarvest,LOSS_LIMIT,COMPONENTS} from './harvest-dashboard-data.js';
 import {safraCollectionFilter,normalizeSafraCollection} from './safra-template.js';
 
@@ -15,14 +16,14 @@ export function createHarvestDashboard({state,shell,selectAll,esc,toast}){
     shell('Perdas na Colheita – Safra','DASHBOARD / QUALIDADE',`<div class="harvest-dashboard"><div class="harvest-banner"><div><span>OPERAÇÃO QUALIDADE</span><h2>Perdas da Colheita</h2><p>Indicadores dos apontamentos sincronizados · limite operacional: ${fmt(LOSS_LIMIT)}%</p></div><div class="harvest-banner-meta"><span id="harvest-updated">Carregando dados…</span><button type="button" class="secondary" id="harvest-refresh">Atualizar</button></div></div><section class="card harvest-filters"><label><span>De</span><input type="date" id="harvest-from" value="${from}"></label><label><span>Até</span><input type="date" id="harvest-to" value="${to}"></label><label><span>Fazenda</span><select id="harvest-farm"><option value="">Todas as fazendas</option></select></label><label><span>Talhão</span><select id="harvest-field"><option value="">Todos os talhões</option></select></label><label><span>Frente</span><select id="harvest-front"><option value="">Todas as frentes</option></select></label><label><span>Máquina</span><select id="harvest-machine"><option value="">Todas as máquinas</option></select></label><label><span>Turno</span><select id="harvest-shift"><option value="">Todos os turnos</option></select></label><button type="button" class="secondary" id="harvest-clear">Limpar filtros</button></section><div id="harvest-content" aria-live="polite"><section class="card">Carregando análises…</section></div></div>`);
     $('#harvest-from').onchange=e=>{from=e.target.value;load()};$('#harvest-to').onchange=e=>{to=e.target.value;load()};
     $('#harvest-refresh').onclick=load;
-    $('#harvest-clear').onclick=()=>{from=`${new Date().getFullYear()}-01-01`;to=today();$('#harvest-from').value=from;$('#harvest-to').value=to;for(const id of ['farm','field','front','machine','shift'])$(`#harvest-${id}`).value='';load()};
+    $('#harvest-clear').onclick=()=>{from=`${new Date().getFullYear()}-01-01`;to=today();$('#harvest-from').value=from;$('#harvest-to').value=to;for(const id of ['farm','field','front','machine','shift'])$(`#harvest-${id}`).value='';fillFields();load()};
     $('#harvest-farm').onchange=()=>{fillFields();filter()};
     for(const id of ['field','front','machine','shift'])$(`#harvest-${id}`).onchange=filter;
     load();
   }
   const options=(list,selected)=>list.map(x=>`<option value="${esc(x.id)}" ${x.id===selected?'selected':''}>${esc(x.name)}</option>`).join('');
   function fillOptions(id,list){const select=$(`#harvest-${id}`),previous=select.value;select.innerHTML=select.options[0].outerHTML+options(list,previous);select.value=list.some(x=>x.id===previous)?previous:''}
-  function fillFields(){if(!catalog)return;const farm=$('#harvest-farm').value;fillOptions('field',catalog.fields.filter(f=>!farm||f.farm_id===farm))}
+  function fillFields(){if(!catalog)return;const farm=$('#harvest-farm').value;fillOptions('field',fieldsForFarm(catalog.fields,catalog.farms,farm));const field=$('#harvest-field');field.disabled=!farm;field.options[0].textContent=farm?'Todos os talhões':'Selecione uma fazenda'}
   async function load(){
     const token=++requestId,target=$('#harvest-content');if(!target)return;
     if(!from||!to||from>to){target.innerHTML='<section class="card">Confira as datas do período.</section>';return}
@@ -35,14 +36,14 @@ export function createHarvestDashboard({state,shell,selectAll,esc,toast}){
       ]);
       if(token!==requestId||state.view!=='harvestDashboard')return;
       rows=collections.map(row=>normalizeSafraCollection(row,state.templates.find(t=>t.id===row.operation_template_id)));catalog={fields,farms,fronts,harvesters,shifts};
-      fillOptions('farm',farms);fillFields();fillOptions('front',fronts);fillOptions('machine',harvesters);fillOptions('shift',shifts);
+      fillOptions('farm',uniqueByNumber(farms));fillFields();fillOptions('front',fronts);fillOptions('machine',harvesters);fillOptions('shift',shifts);
       $('#harvest-updated').textContent=`Atualizado em ${new Date().toLocaleString('pt-BR')}`;
       filter();
     }catch(error){target.innerHTML=`<section class="card">${esc(error.message)}</section>`;toast(error.message)}
   }
   function filter(){if(!catalog)return;
     const farm=$('#harvest-farm').value,field=$('#harvest-field').value,front=$('#harvest-front').value,machine=$('#harvest-machine').value,shift=$('#harvest-shift').value;
-    const filtered=rows.filter(row=>(!field||row.field_id===field)&&(!farm||catalog.fields.find(f=>f.id===row.field_id)?.farm_id===farm)&&(!front||row.front_id===front)&&(!machine||row.harvester_id===machine)&&(!shift||row.shift_id===shift));
+    const filtered=rows.filter(row=>matchesLocation(row.field_id,farm,field,catalog.fields,catalog.farms)&&(!front||row.front_id===front)&&(!machine||row.harvester_id===machine)&&(!shift||row.shift_id===shift));
     draw(filtered);
   }
   function draw(filtered){
