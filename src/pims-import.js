@@ -24,13 +24,15 @@ export function parsePimsCsv(text){
 
 export function previewPims(rows,farms,fields,tchRows,year){
   const farmMap=new Map(),fieldMap=new Map(),tchMap=new Map();
-  for(const farm of farms){const key=code(farm.name);if(key){if(farmMap.has(key))throw new Error(`Fazenda ${key} duplicada no cadastro. Corrija antes de importar.`);farmMap.set(key,farm)}}
-  for(const field of fields){const farm=farms.find(f=>f.id===field.farm_id),key=`${code(farm?.name)}:${code(field.name)}`;if(key.startsWith(':')||key.endsWith(':'))continue;if(fieldMap.has(key))throw new Error(`Talhão ${key} duplicado no cadastro. Corrija antes de importar.`);fieldMap.set(key,field)}
+  const farmsById=new Map(farms.map(f=>[f.id,f]));
+  for(const farm of farms){const key=code(farm.name);if(key){const list=farmMap.get(key)||[];list.push(farm);farmMap.set(key,list)}}
+  for(const field of fields){const farm=farmsById.get(field.farm_id),key=`${code(farm?.name)}:${code(field.name)}`;if(key.startsWith(':')||key.endsWith(':'))continue;const list=fieldMap.get(key)||[];list.push(field);fieldMap.set(key,list)}
   for(const item of tchRows)if(Number(item.crop_year)===year)tchMap.set(item.field_id,Number(item.tch));
-  const changes={farms:new Set(),fields:0,tchNew:0,tchChanged:0,tchSame:0,examples:[]};
-  for(const row of rows){const key=`${row.farm}:${row.field}`,farm=farmMap.get(row.farm),field=fieldMap.get(key),old=field?tchMap.get(field.id):undefined;
+  const changes={farms:new Set(),fields:0,tchNew:0,tchChanged:0,tchSame:0,duplicates:0,examples:[]};
+  for(const row of rows){const key=`${row.farm}:${row.field}`,farm=farmMap.get(row.farm),field=fieldMap.get(key),old=field?.map(f=>tchMap.get(f.id)).find(v=>v!==undefined);
     if(!farm)changes.farms.add(row.farm);
     if(!field)changes.fields++;
+    if((farm?.length||0)>1||(field?.length||0)>1)changes.duplicates++;
     if(old===undefined)changes.tchNew++;else if(Math.abs(old-row.tch)>0.000001){changes.tchChanged++;if(changes.examples.length<12)changes.examples.push({key,old,tch:row.tch})}else changes.tchSame++;
   }
   const incoming=new Set(rows.map(row=>`${row.farm}:${row.field}`));
