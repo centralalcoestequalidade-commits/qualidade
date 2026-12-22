@@ -64,7 +64,14 @@ export function createRecordsUi({state,shell,selectAll,rpc,esc,toast}){
   }
   function detail(row){
     const target=$('#records-detail');if(!row){target.innerHTML='<p>Selecione um registro para ver as medições.</p>';return}
-    const entries=(obj,kind)=>Object.entries(obj||{}).map(([key,val])=>`<div class="record-measure"><span>${esc(label(row,key,kind))}</span><strong>${esc(value(val))}</strong></div>`).join('');
+    const entries=(obj,kind)=>Object.entries(obj||{}).map(([key,val])=>{
+      if(kind==='measurements'&&Array.isArray(val)&&val.every(item=>Number.isFinite(Number(item)))){
+        const total=val.reduce((sum,item)=>sum+Number(item),0);
+        return `<div class="record-measure record-measure-series"><span>${esc(label(row,key,kind))}</span><div><strong>Total: ${esc(fmt(total))}</strong><small>${val.length} valores: ${esc(val.map(fmt).join(', '))}</small></div></div>`;
+      }
+      const suffix=kind==='results'&&/%/.test(label(row,key,kind))?'%':'';
+      return `<div class="record-measure"><span>${esc(label(row,key,kind))}</span><strong>${esc(value(val))}${suffix}</strong></div>`;
+    }).join('');
     const safra=isSafra(row);
     const normalized=safra?safraData(row):row;
     const m=normalized.measurements||{},r=normalized.results||{};
